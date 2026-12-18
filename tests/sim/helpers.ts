@@ -16,6 +16,10 @@ import { GearInput } from '../../src/sim/gearInput';
 import { Brain } from '../../src/sim/ai/brain';
 import { AI_SKILL_NORMAL } from '../../src/sim/ai/perception';
 import { pickSpawnPoints } from '../../src/sim/spawn';
+import { MatchSim } from '../../src/sim/match';
+import { M1_TEAMS } from '../../src/data/teams';
+import type { MatchRules } from '../../src/data/rules';
+import type { TeamId } from '../../src/core/types';
 import { GEARS } from '../../src/data/gears';
 import type { GearId } from '../../src/data/gears';
 
@@ -341,4 +345,25 @@ export async function cityDuelAI(seed: number, dist: number) {
   const brain = brainFor(world, me, all, () => null, seed);
   const loop = aiLoop(world, all, [brain]);
   return { world, me, enemy, brain, run: loop.run };
+}
+
+export async function makeMatch(opts: { seed: number; player?: string; rules?: MatchRules }): Promise<MatchSim> {
+  const deps = await loadNodeDeps();
+  return MatchSim.create(newScene(), deps, {
+    seed: opts.seed,
+    teams: M1_TEAMS,
+    playerMemberId: opts.player ?? null,
+    playerAi: false,
+    rules: opts.rules ?? DEFAULT_RULES,
+  });
+}
+
+/** A lethal head hit from someone on `byTeam`. The out itself is processed on the next tick. */
+export function knockOut(m: MatchSim, victim: Combatant, byTeam: TeamId): void {
+  const attacker = m.combatants.find((c) => c.team === byTeam)!;
+  m.combat.applyHitTo(victim, attacker, { part: 'head', vitalCore: false, damage: 1, lethal: true, attackerId: attacker.id, attackerTeam: byTeam }, m.time);
+}
+
+export function knockOutTeams(m: MatchSim, teams: TeamId[], byTeam: TeamId): void {
+  for (const c of m.combatants) if (teams.includes(c.team)) knockOut(m, c, byTeam);
 }

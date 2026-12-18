@@ -57,3 +57,8 @@ test('chooseGear skips lost arms and two-handed gear without both arms', () => {
   expect(chooseGear(L, { right: true, left: false }, 60)).toBe(null);
   expect(chooseGear(L, { right: false, left: true }, 60)).toEqual({ hand: 'left', slot: 0 });
 });
+
+test('low gauge without recent damage keeps fighting', () => {
+  expect(decide({ ...base, gaugeRatio: 0.2, underFire: false, visibleEnemies: [{ id: 'a', dist: 20 }] })).toEqual({ mode: 'engage', targetId: 'a' });
+  expect(decide({ ...base, gaugeRatio: 0.2, underFire: true, visibleEnemies: [{ id: 'a', dist: 20 }] }).mode).toBe('retreat');
+});

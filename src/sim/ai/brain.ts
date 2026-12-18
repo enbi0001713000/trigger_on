@@ -36,6 +36,26 @@ const RETREAT_DIST = 30;
 const STUCK_SEC = 1;
 const STUCK_MOVE = 0.5;
 const AIM_SETTLE_SEC = 1.5;
+const UNDER_FIRE_SEC = 3;
+const SNIPER_SETTLE_SEC = 0.8;
+/** Distance to keep from the target with each ranged gear [near, far]. */
+const SPACING: Record<GearId, [number, number]> = {
+  blade: [0, 0],
+  straightShot: [15, 35],
+  homingShot: [25, 50],
+  sniperRifle: [60, Infinity],
+  shield: [25, 50],
+  jumpPad: [25, 50],
+};
+/** Beyond this, a shot is mostly wasted gauge. */
+const FIRE_MAX: Record<GearId, number> = {
+  blade: BLADE_SWING_DIST,
+  straightShot: 35,
+  homingShot: 55,
+  sniperRifle: Infinity,
+  shield: 0,
+  jumpPad: 0,
+};
 const AIM_SETTLED = 0.35;
 
 const d2 = (a: Vec3, b: Vec3) => Math.hypot(a.x - b.x, a.z - b.z);
@@ -108,6 +128,7 @@ export class Brain {
       regrouped: this.regrouped,
       teammatesAlive,
       noise: this.noise ? { pos: this.noise.pos, age: now - this.noise.time } : null,
+      underFire: now - me.lastDamagedAt <= UNDER_FIRE_SEC,
     });
     this.mode = d.mode;
     this.targetId = d.targetId;
@@ -173,10 +194,14 @@ export class Brain {
     const it = me.intent;
     const dist = d3(me.feet, target.feet);
 
-    // Gear for the distance; switch to it if needed.
+    // Gear for the distance among what the gauge can pay for (a shot needs gauge > cost); switch to it if needed.
+    // Out of energy for shots, fall back to the blade, which costs nothing, and close in.
     const slots = { right: me.hands.right.slots, left: me.hands.left.slots };
     const armOk = { right: armUsable(me.body, 'right'), left: armUsable(me.body, 'left') };
-    const pick = chooseGear(slots, armOk, dist);
+    const affordable = (g: GearId | null) => (g !== null && GEARS[g].cost < me.body.gauge ? g : null);
+    const paid = { right: slots.right.map(affordable), left: slots.left.map(affordable) };
+    let pick = chooseGear(paid, armOk, dist);
+    if (!pick || !this.worthFiring(slots[pick.hand][pick.slot]!, dist)) pick = this.bladeSlot(armOk) ?? pick;
     if (pick && me.hands[pick.hand].active !== pick.slot) {
       if (pick.hand === 'right') it.switchRight = pick.slot;
       else it.switchLeft = pick.slot;
@@ -198,7 +223,7 @@ export class Brain {
     if (kind === 'melee') {
       this.moveTo(target.feet, 1.2, now, false);
     } else {
-      const [near, far] = kind === 'sniper' ? [60, Infinity] : [25, 50];
+      const [near, far] = gear ? SPACING[gear] : [25, 50];
       if (dist > far) this.moveTo(target.feet, far - 5, now, false);
       else if (dist < near) this.steer({ x: me.feet.x - target.feet.x, y: 0, z: me.feet.z - target.feet.z }, false);
       it.moveX = this.strafeDir;
@@ -212,7 +237,8 @@ export class Brain {
       this.visible.has(target.id) &&
       seenFor >= this.ctx.skill.reactionSec &&
       usableGear(me.hands, pick.hand, me.body, now) === gear &&
-      (kind !== 'melee' || dist <= BLADE_SWING_DIST);
+      this.worthFiring(gear, dist) &&
+      (kind !== 'sniper' || seenFor >= SNIPER_SETTLE_SEC);
     this.fireToggle = canFire ? !this.fireToggle : false;
     if (canFire && pick) {
       if (pick.hand === 'right') it.useRight = this.fireToggle;
@@ -233,6 +259,19 @@ export class Brain {
         else it.useLeft = true;
       }
     }
+  }
+
+  /** Holds fire where shots mostly miss, to save gauge (it is both health and ammunition). */
+  private worthFiring(gear: GearId, dist: number): boolean {
+    return dist <= FIRE_MAX[gear];
+  }
+
+  private bladeSlot(armOk: { right: boolean; left: boolean }): { hand: Hand; slot: number } | null {
+    for (const hand of ['right', 'left'] as const) {
+      const slot = this.self.hands[hand].slots.indexOf('blade');
+      if (armOk[hand] && slot >= 0) return { hand, slot };
+    }
+    return null;
   }
 
   private delayedChest(target: Combatant, now: number): Vec3 {

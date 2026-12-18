@@ -12,6 +12,8 @@ export interface DecisionInput {
   regrouped: boolean;
   teammatesAlive: number;
   noise: { pos: Vec3; age: number } | null;
+  /** Hit recently. Low gauge only makes an AI retreat while under fire; undefined counts as under fire. */
+  underFire?: boolean;
 }
 
 const MOVE_ORDER_ENGAGE_DIST = 30;
@@ -36,7 +38,7 @@ export function decide(i: DecisionInput): { mode: Mode; targetId: string | null 
     return seen.some((e) => e.id === id) ? { mode: 'engage', targetId: id } : { mode: 'seekTarget', targetId: id };
   }
   const closest = nearest(seen);
-  if (closest && i.gaugeRatio < RETREAT_GAUGE_RATIO) return { mode: 'retreat', targetId: closest.id };
+  if (closest && i.gaugeRatio < RETREAT_GAUGE_RATIO && i.underFire !== false) return { mode: 'retreat', targetId: closest.id };
   if (closest) return { mode: 'engage', targetId: closest.id };
   if (i.order.kind === 'regroup' || (!i.regrouped && i.teammatesAlive > 0)) return { mode: 'regroup', targetId: null };
   if (i.noise && i.noise.age <= NOISE_MEMORY_SEC) return { mode: 'investigate', targetId: null };
