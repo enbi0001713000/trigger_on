@@ -47,3 +47,11 @@ test('player out: intents ignored, match continues without errors', async () => 
   expect(p.feet).toEqual(before);
   expect(m.time).toBeGreaterThan(0.9);
 }, 120000);
+
+test('a player switch request applies once, however many ticks the frame runs', async () => {
+  const m = await makeMatch({ seed: 1, player: 'blue-1' }); // blue-1 right hand: blade, straightShot
+  const p = m.player()!;
+  m.setPlayerIntent({ ...emptyIntent(), yaw: p.yaw, switchRight: -1 });
+  m.stepper.advanceSim(4 / 60); // one long frame (an even number of cycles would land back on slot 0)
+  expect(p.hands.right.active).toBe(1);
+}, 120000);

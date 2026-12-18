@@ -148,7 +148,12 @@ export class MatchSim {
     }
     // 2. Player input
     const p = this.playerC;
-    if (p && !p.isOut && this.playerIntent && !this.brains.has(p.id)) Object.assign(p.intent, this.playerIntent);
+    if (p && !p.isOut && this.playerIntent && !this.brains.has(p.id)) {
+      Object.assign(p.intent, this.playerIntent);
+      // Switch requests are one-shot: a frame that runs several ticks must not cycle several slots.
+      this.playerIntent.switchRight = null;
+      this.playerIntent.switchLeft = null;
+    }
     // 3. Gear
     this.gearInput.process(all, now);
     // 4. Movement

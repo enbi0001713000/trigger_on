@@ -25,8 +25,15 @@ app.appendChild(status);
 
 startMatch(canvas, { seed: params.seed, autoplay: params.autoplay, timeLimit: params.timeLimit })
   .then((h) => {
-    status.remove();
     if (params.test) window.__game = { sim: h.sim, fps: h.fps, paused: h.paused };
+    if (params.autoplay) {
+      status.remove();
+      return;
+    }
+    const hint = (p: boolean) => (status.style.display = p ? 'grid' : 'none');
+    status.textContent = 'クリックで開始（Esc で一時停止）';
+    hint(h.paused());
+    h.onPauseChange(hint);
   })
   .catch((err: unknown) => {
     status.textContent = '読み込みに失敗しました';
