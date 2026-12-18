@@ -4,10 +4,11 @@ import { checkEnd, type EndReason } from '../core/matchFlow';
 import { createRng } from '../core/rng';
 import { ScoreBook, type ScoreRow } from '../core/scoring';
 import type { Intent, Order, TeamId } from '../core/types';
-import { AI_SKILLS } from '../data/difficulty';
+import { AI_SKILLS, type Difficulty } from '../data/difficulty';
 import type { MatchRules } from '../data/rules';
 import type { TeamDef } from '../data/teams';
 import { Brain } from './ai/brain';
+import type { AiSkill } from './ai/perception';
 import { buildCityStatics, planCity, type CityPlan, type CityStatics } from './cityMap';
 import { CombatSystem, type DamageEvent } from './combat';
 import { Combatant } from './combatant';
@@ -25,6 +26,8 @@ export interface MatchSetup {
   /** true: the player's member is driven by AI too (autoplay). */
   playerAi: boolean;
   rules: MatchRules;
+  /** Enemy squads' AI strength. The player's squad always uses 'normal'. */
+  difficulty: Difficulty;
 }
 
 export interface MatchResult {
@@ -100,6 +103,7 @@ export class MatchSim {
     this.gearInput = new GearInput(rules, this.combat, this.support);
     this.stepper = new FixedStepper(world, (dt) => this.tick(dt));
 
+    const playerTeam = this.combatants.find((c) => c.id === setup.playerMemberId)?.team ?? null;
     this.combatants.forEach((c, i) => {
       if (c === this.playerC && !setup.playerAi) return;
       this.brains.set(
@@ -109,10 +113,17 @@ export class MatchSim {
           all: () => this.combatants,
           leaderOf: (x) => this.leaderOf(x),
           rng: createRng(setup.seed * 1000 + i + 3),
-          skill: AI_SKILLS.hard,
+          skill: c.team === playerTeam ? AI_SKILLS.normal : AI_SKILLS[setup.difficulty],
+          playerId: setup.playerMemberId,
+          attackersOn: (id, except) => this.attackersOn(id, except),
         }),
       );
     });
+  }
+
+  /** The AI table driving a member, or null for a member the player drives. */
+  skillOf(memberId: string): AiSkill | null {
+    return this.brains.get(memberId)?.skill ?? null;
   }
 
   player(): Combatant | null {
@@ -201,6 +212,17 @@ export class MatchSim {
     const p = this.playerC;
     if (p && p.team === c.team && !p.isOut) return p;
     return this.combatants.find((x) => x.team === c.team && !x.isOut) ?? null;
+  }
+
+  private attackersOn(targetId: string, except: Combatant): number {
+    const target = this.combatants.find((c) => c.id === targetId);
+    let n = 0;
+    for (const c of this.combatants) {
+      const b = this.brains.get(c.id);
+      if (!b || c === except || c.isOut || c.team === target?.team) continue;
+      if (b.mode === 'engage' && b.targetId === targetId) n++;
+    }
+    return n;
   }
 
   private emit(ev: MatchEvent): void {

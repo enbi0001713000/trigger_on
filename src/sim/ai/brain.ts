@@ -16,6 +16,10 @@ export interface BrainContext {
   leaderOf: (c: Combatant) => Combatant | null;
   rng: Rng;
   skill: AiSkill;
+  /** The human player's member id, or null. Enemies engaging it are capped by skill.maxOnPlayer. */
+  playerId: string | null;
+  /** Living AIs of other teams than the target's, engaging that target, other than `except`. */
+  attackersOn: (targetId: string, except: Combatant) => number;
 }
 
 const DEG = Math.PI / 180;
@@ -38,6 +42,8 @@ const STUCK_MOVE = 0.5;
 const AIM_SETTLE_SEC = 1.5;
 const UNDER_FIRE_SEC = 3;
 const SNIPER_SETTLE_SEC = 0.8;
+/** Hit by the player this recently, an AI may engage it whatever the cap. */
+const RETALIATE_SEC = 3;
 /** Distance to keep from the target with each ranged gear [near, far]. */
 const SPACING: Record<GearId, [number, number]> = {
   blade: [0, 0],
@@ -92,6 +98,11 @@ export class Brain {
     private readonly ctx: BrainContext,
   ) {}
 
+  /** The AI table this brain plays with. */
+  get skill(): AiSkill {
+    return this.ctx.skill;
+  }
+
   /** This think's aim error, radians. */
   get aimError(): { yaw: number; pitch: number } {
     return { ...this.aimErr };
@@ -135,10 +146,20 @@ export class Brain {
     const teammatesAlive = all.filter((c) => c.team === me.team && c !== me && !c.isOut).length;
     const focusId = me.order.kind === 'focus' ? me.order.targetId : null;
 
+    // Cap on enemies engaging the player: past it, leave the player out of the targets (unless it hit us lately).
+    const pid = this.ctx.playerId;
+    const capped =
+      pid !== null &&
+      nowVisible.has(pid) &&
+      Number.isFinite(skill.maxOnPlayer) &&
+      this.ctx.attackersOn(pid, me) >= skill.maxOnPlayer &&
+      !(me.lastDamagedBy === pid && now - me.lastDamagedAt <= RETALIATE_SEC);
+    const targets = capped ? seen.filter((e) => e.id !== pid) : seen;
+
     const prevMode = this.mode;
     const d = decide({
       gaugeRatio: me.body.gauge / me.body.maxGauge,
-      visibleEnemies: seen,
+      visibleEnemies: targets,
       order: me.order,
       focusLastKnown: focusId ? (this.lastSeen.get(focusId) ?? null) : null,
       regrouped: this.regrouped,
@@ -148,6 +169,11 @@ export class Brain {
     });
     this.mode = d.mode;
     this.targetId = d.targetId;
+    // Held back with nobody else to fight: stand and watch the player, ready to step in.
+    if (capped && this.mode !== 'engage' && this.mode !== 'retreat') {
+      this.mode = 'watch';
+      this.targetId = pid;
+    }
     if (this.mode === 'retreat' && (prevMode !== 'retreat' || !this.retreatPoint)) this.retreatPoint = this.pickRetreat();
     if (this.mode !== 'retreat') this.retreatPoint = null;
 
@@ -200,6 +226,15 @@ export class Brain {
       case 'patrol':
         this.patrol(now);
         break;
+      case 'watch': {
+        const target = this.targetId ? this.ctx.all().find((c) => c.id === this.targetId) : undefined;
+        if (target && !target.isOut) {
+          const chest = target.chest;
+          it.yaw = yawTo(me.eye, chest);
+          it.pitch = Math.atan2(chest.y - me.eye.y, d2(me.eye, chest));
+        }
+        break;
+      }
     }
   }
 

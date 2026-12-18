@@ -2,7 +2,8 @@ import type { Loadout } from '../../core/loadout';
 import type { Hand, Order, Vec3 } from '../../core/types';
 import { GEARS, type GearId } from '../../data/gears';
 
-export type Mode = 'engage' | 'retreat' | 'regroup' | 'holdPoint' | 'seekTarget' | 'investigate' | 'patrol';
+/** 'watch': held back by the cap on enemies engaging the player; faces the player without firing (set by Brain). */
+export type Mode = 'engage' | 'retreat' | 'regroup' | 'holdPoint' | 'seekTarget' | 'investigate' | 'patrol' | 'watch';
 
 export interface DecisionInput {
   gaugeRatio: number;

@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { AI_SKILLS } from '../../src/data/difficulty';
-import { cityDuelAI, cityTeam, dist2D } from './helpers';
+import { cityDuelAI, cityTeam, crowdAroundPlayer, dist2D } from './helpers';
 
 test('move order: reaches within 3m of the point in 20s', async () => {
   const t = await cityTeam(1);
@@ -74,4 +74,40 @@ test('easy aim stays wide after long tracking', async () => {
   }
   for (const s of samples) expect(s).toBeLessThanOrEqual(max + 1e-9);
   expect(Math.max(...samples)).toBeGreaterThan(0.35 * max);
+}, 120000);
+
+/** The crowd's AIs strafe and drift into each other's view after about 2 s (they are free-for-all enemies), so cap tests look at 1.5 s. */
+const onPlayer = (t: { brains: { mode: string; targetId: string | null }[] }) =>
+  t.brains.filter((b) => b.mode === 'engage' && b.targetId === 'blue-1').length;
+
+test('easy: one enemy engages the player, the others watch', async () => {
+  const t = await crowdAroundPlayer(AI_SKILLS.easy);
+  t.run(1.5);
+  expect(onPlayer(t)).toBe(1);
+  expect(t.brains.filter((b) => b.mode === 'watch' && b.targetId === 'blue-1').length).toBe(2);
+}, 120000);
+
+test('hard: no cap on enemies engaging the player', async () => {
+  const t = await crowdAroundPlayer(AI_SKILLS.hard);
+  t.run(1.5);
+  expect(onPlayer(t)).toBe(3);
+}, 120000);
+
+test('a capped enemy hit by the player engages it', async () => {
+  const t = await crowdAroundPlayer(AI_SKILLS.easy);
+  t.run(1.5);
+  const i = t.brains.findIndex((b) => b.mode === 'watch');
+  expect(i).toBeGreaterThanOrEqual(0);
+  t.enemies[i].lastDamagedBy = 'blue-1';
+  t.enemies[i].lastDamagedAt = t.time();
+  t.run(0.3);
+  expect(t.brains[i].mode).toBe('engage');
+  expect(t.brains[i].targetId).toBe('blue-1');
+}, 120000);
+
+test('a capped enemy keeps going without errors', async () => {
+  const t = await crowdAroundPlayer(AI_SKILLS.easy, 2);
+  expect(() => t.run(3)).not.toThrow();
+  expect(onPlayer(t)).toBe(1);
+  expect(t.brains.some((b) => b.mode === 'watch')).toBe(true);
 }, 120000);

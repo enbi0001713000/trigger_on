@@ -60,6 +60,7 @@ export async function startMatch(canvas: HTMLCanvasElement, opts: MatchOptions):
     teams: M1_TEAMS,
     playerMemberId: PLAYER_ID,
     playerAi: opts.autoplay,
+    difficulty: 'easy',
     rules,
   });
 

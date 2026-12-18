@@ -15,7 +15,7 @@ import { SupportSystem } from '../../src/sim/support';
 import { GearInput } from '../../src/sim/gearInput';
 import { Brain } from '../../src/sim/ai/brain';
 import type { AiSkill } from '../../src/sim/ai/perception';
-import { AI_SKILLS } from '../../src/data/difficulty';
+import { AI_SKILLS, type Difficulty } from '../../src/data/difficulty';
 import { pickSpawnPoints } from '../../src/sim/spawn';
 import { MatchSim } from '../../src/sim/match';
 import { M1_TEAMS } from '../../src/data/teams';
@@ -276,8 +276,58 @@ function brainFor(
   leaderOf: (c: Combatant) => Combatant | null,
   seed: number,
   skill: AiSkill = AI_SKILLS.hard,
+  player: { id: string | null; attackersOn: (id: string, except: Combatant) => number } = { id: null, attackersOn: () => 0 },
 ): Brain {
-  return new Brain(c, { world, all: () => all, leaderOf, rng: createRng(seed), skill });
+  return new Brain(c, {
+    world,
+    all: () => all,
+    leaderOf,
+    rng: createRng(seed),
+    skill,
+    playerId: player.id,
+    attackersOn: player.attackersOn,
+  });
+}
+
+/**
+ * A motionless, near-unkillable player (blue-1) at the centre of the flat world, and `count` AIs of other
+ * teams (red-1, green-1, yellow-1) side by side 6 m apart, 15 m away, facing it. Side by side, the AIs are
+ * outside each other's view, so the player is the only enemy they can see. Each holds its spot (a move order to
+ * where it stands) instead of patrolling away. The AIs know blue-1 is the player.
+ */
+export async function crowdAroundPlayer(skill: AiSkill, count = 3) {
+  const world = await makeFlatWorld();
+  const player = new Combatant(world, { ...TEST_MEMBER, id: 'blue-1', name: '青-1', maxGauge: 1e6 }, { x: 0, y: 0, z: 0 }, DEFAULT_RULES);
+  const teams = ['red', 'green', 'yellow'] as const;
+  const enemies = teams.slice(0, count).map((team, i) => {
+    const feet = { x: (i - 1) * 6, y: 0, z: 15 };
+    const c = new Combatant(world, { ...TEST_MEMBER, id: `${team}-1`, name: `${team}-1`, team }, feet, DEFAULT_RULES);
+    c.intent.yaw = c.yaw = Math.atan2(-feet.x, -feet.z);
+    c.order = { kind: 'move', point: feet }; // hold here, facing the player, rather than patrolling away
+    return c;
+  });
+  const all = [player, ...enemies];
+  const byId = new Map(all.map((c) => [c.id, c] as const));
+  const brains: Brain[] = [];
+  const attackersOn = (id: string, except: Combatant) => {
+    const target = byId.get(id);
+    return enemies.filter(
+      (c, k) => c !== except && !c.isOut && c.team !== target?.team && brains[k].mode === 'engage' && brains[k].targetId === id,
+    ).length;
+  };
+  enemies.forEach((c, k) => brains.push(brainFor(world, c, all, () => null, 50 + k, skill, { id: 'blue-1', attackersOn })));
+  let now = 0;
+  const loop = aiLoop(world, all, brains);
+  return {
+    player,
+    enemies,
+    brains,
+    run: (seconds: number) => {
+      loop.run(seconds);
+      now += seconds;
+    },
+    time: () => now,
+  };
 }
 
 /** A blue AI team of 3 in the seeded city. members[0] leads; `member` is members[1]. */
@@ -355,7 +405,7 @@ export async function cityDuelAI(seed: number, dist: number, skill: AiSkill = AI
   return { world, me, enemy, brain, run: loop.run };
 }
 
-export async function makeMatch(opts: { seed: number; player?: string; rules?: MatchRules }): Promise<MatchSim> {
+export async function makeMatch(opts: { seed: number; player?: string; rules?: MatchRules; difficulty?: Difficulty }): Promise<MatchSim> {
   const deps = await loadNodeDeps();
   return MatchSim.create(newScene(), deps, {
     seed: opts.seed,
@@ -363,6 +413,7 @@ export async function makeMatch(opts: { seed: number; player?: string; rules?: M
     playerMemberId: opts.player ?? null,
     playerAi: false,
     rules: opts.rules ?? DEFAULT_RULES,
+    difficulty: opts.difficulty ?? 'hard',
   });
 }
 
