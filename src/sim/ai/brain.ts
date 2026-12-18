@@ -1,0 +1,346 @@
+import { armUsable } from '../../core/body';
+import { usableGear } from '../../core/loadout';
+import type { Rng } from '../../core/rng';
+import { forward, right, type Hand, type Vec3 } from '../../core/types';
+import { GEARS, type GearId } from '../../data/gears';
+import type { Combatant } from '../combatant';
+import type { ShotEvent } from '../combat';
+import type { World } from '../world';
+import { chooseGear, decide, type Mode } from './decide';
+import { canSee, type AiSkill } from './perception';
+
+export interface BrainContext {
+  world: World;
+  all: () => Combatant[];
+  /** AI teams: member 0. The player's team: the player. */
+  leaderOf: (c: Combatant) => Combatant | null;
+  rng: Rng;
+  skill: AiSkill;
+}
+
+const DEG = Math.PI / 180;
+const REGROUP_DIST = 6;
+const FOLLOW_STOP = 4;
+const REPATH_MOVE = 3;
+const REPATH_SEC = 1;
+const WAYPOINT_REACHED = 0.8;
+const OFF_MESH = 1.5;
+const DISCONNECTED = 2;
+const STRAFE_SEC = 1.5;
+const DASH_BEYOND = 30;
+const SHIELD_RECENT_SEC = 1.5;
+const SHIELD_GAUGE_RATIO = 0.6;
+const BLADE_SWING_DIST = 2.5;
+const PATROL_RADIUS = 60;
+const RETREAT_DIST = 30;
+const STUCK_SEC = 1;
+const STUCK_MOVE = 0.5;
+const AIM_SETTLE_SEC = 1.5;
+const AIM_SETTLED = 0.35;
+
+const d2 = (a: Vec3, b: Vec3) => Math.hypot(a.x - b.x, a.z - b.z);
+const d3 = (a: Vec3, b: Vec3) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+const yawTo = (from: Vec3, to: Vec3) => Math.atan2(to.x - from.x, to.z - from.z);
+
+export class Brain {
+  mode: Mode = 'patrol';
+  targetId: string | null = null;
+
+  private regrouped = false;
+  private noise: { pos: Vec3; time: number } | null = null;
+  private readonly lastSeen = new Map<string, Vec3>();
+  private readonly firstSeen = new Map<string, number>();
+  private visible = new Set<string>();
+  private aimErr = { yaw: 0, pitch: 0 };
+  private trail: { t: number; pos: Vec3 }[] = [];
+  private trailFor: string | null = null;
+  private strafeDir = 1;
+  private strafeAt = 0;
+  private fireToggle = false;
+  private patrolPoint: Vec3 | null = null;
+  private retreatPoint: Vec3 | null = null;
+
+  private path: Vec3[] = [];
+  private pathIdx = 0;
+  private pathGoal: Vec3 | null = null;
+  private pathAt = -Infinity;
+  private stuckFrom: { pos: Vec3; t: number } | null = null;
+
+  constructor(
+    private readonly self: Combatant,
+    private readonly ctx: BrainContext,
+  ) {}
+
+  /** A shot was fired somewhere. Enemy shots within hearing range become the latest noise. */
+  hear(e: ShotEvent): void {
+    if (e.shooter.team === this.self.team || this.self.isOut) return;
+    if (d3(e.from, this.self.feet) > this.ctx.skill.hearRange) return;
+    this.noise = { pos: e.shooter.feet, time: e.time };
+  }
+
+  think(now: number): void {
+    const me = this.self;
+    if (me.isOut) return;
+    const { world, skill, rng } = this.ctx;
+    const all = this.ctx.all();
+    const seen: { id: string; dist: number }[] = [];
+    const nowVisible = new Set<string>();
+    for (const e of all) {
+      if (e.team === me.team || e.isOut || !canSee(world, me, e, skill)) continue;
+      nowVisible.add(e.id);
+      seen.push({ id: e.id, dist: d3(me.feet, e.feet) });
+      this.lastSeen.set(e.id, e.feet);
+      if (!this.visible.has(e.id)) this.firstSeen.set(e.id, now);
+    }
+    this.visible = nowVisible;
+
+    const leader = this.ctx.leaderOf(me);
+    if (!leader || leader === me || d2(me.feet, leader.feet) <= REGROUP_DIST) this.regrouped = true;
+    const teammatesAlive = all.filter((c) => c.team === me.team && c !== me && !c.isOut).length;
+    const focusId = me.order.kind === 'focus' ? me.order.targetId : null;
+
+    const prevMode = this.mode;
+    const d = decide({
+      gaugeRatio: me.body.gauge / me.body.maxGauge,
+      visibleEnemies: seen,
+      order: me.order,
+      focusLastKnown: focusId ? (this.lastSeen.get(focusId) ?? null) : null,
+      regrouped: this.regrouped,
+      teammatesAlive,
+      noise: this.noise ? { pos: this.noise.pos, age: now - this.noise.time } : null,
+    });
+    this.mode = d.mode;
+    this.targetId = d.targetId;
+    if (this.mode === 'retreat' && (prevMode !== 'retreat' || !this.retreatPoint)) this.retreatPoint = this.pickRetreat();
+    if (this.mode !== 'retreat') this.retreatPoint = null;
+
+    // Aim error stays within ±aimErrorDeg: triangular (centre-heavy), and it settles while tracking one target.
+    const tracked = this.targetId ? now - (this.firstSeen.get(this.targetId) ?? now) : 0;
+    const settle = Math.max(AIM_SETTLED, 1 - tracked / AIM_SETTLE_SEC);
+    const err = skill.aimErrorDeg * DEG * settle;
+    const tri = () => (rng.next() + rng.next() - 1) * err;
+    this.aimErr = { yaw: tri(), pitch: tri() };
+  }
+
+  /** Writes this tick's intent for the combatant. */
+  drive(now: number): void {
+    const me = this.self;
+    if (me.isOut) return;
+    const it = me.intent;
+    it.moveX = 0;
+    it.moveZ = 0;
+    it.jump = false;
+    it.dash = false;
+    it.useRight = false;
+    it.useLeft = false;
+    it.switchRight = null;
+    it.switchLeft = null;
+
+    switch (this.mode) {
+      case 'engage':
+        this.engage(now);
+        break;
+      case 'retreat':
+        if (this.retreatPoint) this.moveTo(this.retreatPoint, 2, now, true, true);
+        break;
+      case 'regroup': {
+        const leader = this.ctx.leaderOf(me);
+        if (leader && leader !== me) this.moveTo(leader.feet, FOLLOW_STOP, now, true);
+        break;
+      }
+      case 'holdPoint':
+        if (me.order.kind === 'move') this.moveTo(me.order.point, 1.5, now, true);
+        break;
+      case 'seekTarget': {
+        const last = this.targetId ? this.lastSeen.get(this.targetId) : undefined;
+        if (last) this.moveTo(last, 2, now, true);
+        else this.patrol(now);
+        break;
+      }
+      case 'investigate':
+        if (this.noise) this.moveTo(this.noise.pos, 3, now, true);
+        break;
+      case 'patrol':
+        this.patrol(now);
+        break;
+    }
+  }
+
+  private engage(now: number): void {
+    const me = this.self;
+    const target = this.targetId ? this.ctx.all().find((c) => c.id === this.targetId) : undefined;
+    if (!target || target.isOut) return;
+    const it = me.intent;
+    const dist = d3(me.feet, target.feet);
+
+    // Gear for the distance; switch to it if needed.
+    const slots = { right: me.hands.right.slots, left: me.hands.left.slots };
+    const armOk = { right: armUsable(me.body, 'right'), left: armUsable(me.body, 'left') };
+    const pick = chooseGear(slots, armOk, dist);
+    if (pick && me.hands[pick.hand].active !== pick.slot) {
+      if (pick.hand === 'right') it.switchRight = pick.slot;
+      else it.switchLeft = pick.slot;
+    }
+    const gear: GearId | null = pick ? slots[pick.hand][pick.slot] : null;
+
+    // Aim at where the chest was one reaction time ago, plus this think's error.
+    const chest = this.delayedChest(target, now);
+    const eye = me.eye;
+    it.yaw = yawTo(eye, chest) + this.aimErr.yaw;
+    it.pitch = Math.atan2(chest.y - eye.y, d2(eye, chest)) + this.aimErr.pitch;
+
+    // Spacing by gear, plus a side step that flips every 1.5s.
+    if (now - this.strafeAt >= STRAFE_SEC) {
+      this.strafeAt = now;
+      this.strafeDir = this.ctx.rng.next() < 0.5 ? -1 : 1;
+    }
+    const kind = gear ? GEARS[gear].kind : 'shooter';
+    if (kind === 'melee') {
+      this.moveTo(target.feet, 1.2, now, false);
+    } else {
+      const [near, far] = kind === 'sniper' ? [60, Infinity] : [25, 50];
+      if (dist > far) this.moveTo(target.feet, far - 5, now, false);
+      else if (dist < near) this.steer({ x: me.feet.x - target.feet.x, y: 0, z: me.feet.z - target.feet.z }, false);
+      it.moveX = this.strafeDir;
+    }
+
+    // Fire on alternate ticks (a press each time) once the reaction time has passed.
+    const seenFor = now - (this.firstSeen.get(target.id) ?? now);
+    const canFire =
+      pick !== null &&
+      gear !== null &&
+      this.visible.has(target.id) &&
+      seenFor >= this.ctx.skill.reactionSec &&
+      usableGear(me.hands, pick.hand, me.body, now) === gear &&
+      (kind !== 'melee' || dist <= BLADE_SWING_DIST);
+    this.fireToggle = canFire ? !this.fireToggle : false;
+    if (canFire && pick) {
+      if (pick.hand === 'right') it.useRight = this.fireToggle;
+      else it.useLeft = this.fireToggle;
+    }
+
+    // Raise a shield in the free hand when recently hurt and below 60%.
+    const hurt = now - me.lastDamagedAt <= SHIELD_RECENT_SEC && me.body.gauge / me.body.maxGauge < SHIELD_GAUGE_RATIO;
+    const free: Hand | null = pick ? (pick.hand === 'right' ? 'left' : 'right') : null;
+    if (hurt && free && armOk[free] && !(gear && GEARS[gear].twoHanded)) {
+      const s = me.hands[free].slots.indexOf('shield');
+      if (s >= 0) {
+        if (me.hands[free].active !== s) {
+          if (free === 'right') it.switchRight = s;
+          else it.switchLeft = s;
+        }
+        if (free === 'right') it.useRight = true;
+        else it.useLeft = true;
+      }
+    }
+  }
+
+  private delayedChest(target: Combatant, now: number): Vec3 {
+    if (this.trailFor !== target.id) {
+      this.trail = [];
+      this.trailFor = target.id;
+    }
+    this.trail.push({ t: now, pos: target.chest });
+    const want = now - this.ctx.skill.reactionSec;
+    while (this.trail.length > 1 && this.trail[1].t <= want) this.trail.shift();
+    return this.trail[0].pos;
+  }
+
+  private patrol(now: number): void {
+    const me = this.self;
+    if (!this.patrolPoint || d2(me.feet, this.patrolPoint) < 3) this.patrolPoint = this.pickGroundPoint({ x: 0, y: 0, z: 0 }, PATROL_RADIUS);
+    if (this.patrolPoint) this.moveTo(this.patrolPoint, 2, now, true);
+  }
+
+  private pickRetreat(): Vec3 | null {
+    const me = this.self;
+    const threatId = this.targetId;
+    const threat = threatId ? this.ctx.all().find((c) => c.id === threatId) : undefined;
+    if (!threat) return null;
+    const f = me.feet;
+    const away = { x: f.x - threat.feet.x, z: f.z - threat.feet.z };
+    const len = Math.hypot(away.x, away.z) || 1;
+    const p = this.ctx.world.closestWalkable({ x: f.x + (away.x / len) * RETREAT_DIST, y: 0, z: f.z + (away.z / len) * RETREAT_DIST });
+    return p.y < 1 ? p : this.pickGroundPoint(f, RETREAT_DIST);
+  }
+
+  /** A seeded ground-level navmesh point within `radius` of `center`, or null. */
+  private pickGroundPoint(center: Vec3, radius: number): Vec3 | null {
+    const { world, rng } = this.ctx;
+    const half = world.halfSize - 4;
+    for (let k = 0; k < 20; k++) {
+      const a = rng.range(0, Math.PI * 2);
+      const r = radius * Math.sqrt(rng.next());
+      const x = Math.max(-half, Math.min(half, center.x + Math.cos(a) * r));
+      const z = Math.max(-half, Math.min(half, center.z + Math.sin(a) * r));
+      const p = world.closestWalkable({ x, y: 0, z });
+      if (p.y < 1 && d2(p, { x, y: 0, z }) < 6) return p;
+    }
+    return null;
+  }
+
+  /**
+   * Follows a navmesh path to `goal`. Off the navmesh, the nearest walkable point comes first. When the goal is
+   * not connected to where we stand (a rooftop, say), we head straight for it — walking off a roof edge is fine.
+   */
+  private moveTo(goal: Vec3, arrive: number, now: number, faceMove: boolean, dash = false): void {
+    const me = this.self;
+    const f = me.feet;
+    if (d2(f, goal) <= arrive) {
+      this.stuckFrom = null;
+      return;
+    }
+    if (!this.pathGoal || d3(goal, this.pathGoal) > REPATH_MOVE || now - this.pathAt > REPATH_SEC) this.replan(goal, now);
+    while (this.pathIdx < this.path.length - 1 && d2(f, this.path[this.pathIdx]) < WAYPOINT_REACHED) this.pathIdx++;
+    const wp = this.path[this.pathIdx] ?? goal;
+    this.steer({ x: wp.x - f.x, y: 0, z: wp.z - f.z }, faceMove);
+    me.intent.dash = dash || d2(f, goal) > DASH_BEYOND;
+
+    // Stuck against something: jump (low roofs and covers are within reach) and plan again.
+    if (!this.stuckFrom || now - this.stuckFrom.t >= STUCK_SEC) {
+      if (this.stuckFrom && d2(f, this.stuckFrom.pos) < STUCK_MOVE) {
+        me.intent.jump = true;
+        this.pathAt = -Infinity;
+      }
+      this.stuckFrom = { pos: f, t: now };
+    }
+  }
+
+  private replan(goal: Vec3, now: number): void {
+    const { world } = this.ctx;
+    const f = this.self.feet;
+    this.pathGoal = { ...goal };
+    this.pathAt = now;
+    this.pathIdx = 0;
+    const start = world.closestWalkable(f);
+    if (d3(start, f) > OFF_MESH) {
+      this.path = [start];
+      return;
+    }
+    const end = world.closestWalkable(goal);
+    const raw = world.nav.computePath(start, end);
+    const path = raw.map((p) => ({ x: p.x, y: p.y, z: p.z }));
+    const last = path[path.length - 1];
+    this.path = !last || d2(last, goal) > DISCONNECTED ? [goal] : path;
+  }
+
+  /** Moves along a world direction; facing it when `faceMove`, else keeping the current aim and side-stepping. */
+  private steer(dir: Vec3, faceMove: boolean): void {
+    const it = this.self.intent;
+    const len = Math.hypot(dir.x, dir.z);
+    if (len < 1e-6) return;
+    const x = dir.x / len;
+    const z = dir.z / len;
+    if (faceMove) {
+      it.yaw = Math.atan2(x, z);
+      it.pitch = 0;
+      it.moveX = 0;
+      it.moveZ = 1;
+      return;
+    }
+    const r = right(it.yaw);
+    const fw = forward(it.yaw);
+    it.moveX = x * r.x + z * r.z;
+    it.moveZ = x * fw.x + z * fw.z;
+  }
+}

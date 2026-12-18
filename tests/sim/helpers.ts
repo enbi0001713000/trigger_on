@@ -12,6 +12,10 @@ import { DEFAULT_RULES } from '../../src/data/rules';
 import { emptyIntent, type Hand, type Intent, type Vec3 } from '../../src/core/types';
 import { CombatSystem, type ShotEvent } from '../../src/sim/combat';
 import { SupportSystem } from '../../src/sim/support';
+import { GearInput } from '../../src/sim/gearInput';
+import { Brain } from '../../src/sim/ai/brain';
+import { AI_SKILL_NORMAL } from '../../src/sim/ai/perception';
+import { pickSpawnPoints } from '../../src/sim/spawn';
 import { GEARS } from '../../src/data/gears';
 import type { GearId } from '../../src/data/gears';
 
@@ -231,4 +235,110 @@ export async function duel(opts: {
       return maxY;
     },
   };
+}
+
+export const dist2D = (a: Vec3, b: Vec3): number => Math.hypot(a.x - b.x, a.z - b.z);
+
+/** Brains think at 10Hz and drive every tick; gear input, movement and combat follow, as in the match loop. */
+function aiLoop(world: World, all: Combatant[], brains: Brain[]) {
+  const rules = DEFAULT_RULES;
+  let now = 0;
+  let tickN = 0;
+  const support = new SupportSystem(rules);
+  const combat = new CombatSystem(world, rules, createRng(7), {
+    onDamage: () => {},
+    onShot: (e) => brains.forEach((b) => b.hear(e)),
+    blockers: () => support.blockers(all, now),
+  });
+  const gear = new GearInput(rules, combat, support);
+  const stepper = new FixedStepper(world, (dt) => {
+    if (tickN % 6 === 0) brains.forEach((b) => b.think(now));
+    brains.forEach((b) => b.drive(now));
+    gear.process(all, now);
+    all.forEach((c) => c.step(dt));
+    combat.tick(dt, now, all);
+    support.tick(now, all);
+    now += dt;
+    tickN++;
+  });
+  return { run: (seconds: number) => void stepper.advanceSim(seconds), combat, support };
+}
+
+function brainFor(world: World, c: Combatant, all: Combatant[], leaderOf: (c: Combatant) => Combatant | null, seed: number): Brain {
+  return new Brain(c, { world, all: () => all, leaderOf, rng: createRng(seed), skill: AI_SKILL_NORMAL });
+}
+
+/** A blue AI team of 3 in the seeded city. members[0] leads; `member` is members[1]. */
+export async function cityTeam(seed: number, opts: { scatter?: number } = {}) {
+  const world = await makeCityWorld(seed);
+  const plan = planCity(createRng(seed));
+  const [start] = pickSpawnPoints(world, createRng(seed), 1, 0);
+  const scatter = opts.scatter ?? 3;
+  const feetFor = (i: number): Vec3 => {
+    if (i === 0) return start;
+    for (let k = 0; k < 200; k++) {
+      const r = world.nav.getRandomPointAround(start, scatter);
+      if (r.y < 1 && dist2D(r, start) <= scatter) return { x: r.x, y: r.y, z: r.z };
+    }
+    return start;
+  };
+  const members = [0, 1, 2].map(
+    (i) => new Combatant(world, { ...TEST_MEMBER, id: `blue-${i + 1}`, name: `青-${i + 1}` }, feetFor(i), DEFAULT_RULES),
+  );
+  const leader = members[0];
+  const leaderOf = (_c: Combatant) => (leader.isOut ? null : leader);
+  const brains = members.map((m, i) => brainFor(world, m, members, leaderOf, seed * 10 + i));
+  const loop = aiLoop(world, members, brains);
+  const member = members[1];
+  return {
+    world,
+    member,
+    members,
+    leader,
+    run: loop.run,
+    /** A ground point between dist and dist+15 m (2D) from `member`, reachable from it. */
+    walkablePointAtLeast(dist: number): Vec3 {
+      world.nav.setRandomSeed(seed + 1000);
+      for (let k = 0; k < 2000; k++) {
+        const r = world.nav.getRandomPointAround(member.feet, dist + 15);
+        const d = dist2D(r, member.feet);
+        if (r.y < 1 && d >= dist && d <= dist + 15) return { x: r.x, y: r.y, z: r.z };
+      }
+      throw new Error('walkablePointAtLeast: none found');
+    },
+    /** The middle of the first low (≤6m) building's roof. */
+    roofTopOfLowBuilding(): Vec3 {
+      const b = plan.buildings.find((x) => x.h <= 6);
+      if (!b) throw new Error('no low building');
+      return { x: b.x, y: b.h + 0.05, z: b.z };
+    },
+  };
+}
+
+/** An AI (blue) and a motionless enemy (red) `dist` apart along a street with a clear line of sight. */
+export async function cityDuelAI(seed: number, dist: number) {
+  const world = await makeCityWorld(seed);
+  const onMesh = (p: Vec3) => dist2D(world.closestWalkable(p), p) < 0.3;
+  let pair: [Vec3, Vec3] | null = null;
+  for (const x of [20, -20, 60, -60]) {
+    for (let z0 = -88; z0 + dist <= 88 && !pair; z0 += 2) {
+      const a = { x, y: 0, z: z0 };
+      const b = { x, y: 0, z: z0 + dist };
+      if (!onMesh(a) || !onMesh(b)) continue;
+      const clear =
+        !world.raycast({ x, y: 1.6, z: z0 }, { x, y: 1.3, z: z0 + dist }).hit &&
+        !world.raycast({ x, y: 1.0, z: z0 }, { x, y: 1.0, z: z0 + dist }).hit;
+      if (clear) pair = [a, b];
+    }
+    if (pair) break;
+  }
+  if (!pair) throw new Error('cityDuelAI: no clear street segment');
+  const me = new Combatant(world, { ...TEST_MEMBER, id: 'blue-1', name: '青-1' }, pair[0], DEFAULT_RULES);
+  const enemy = new Combatant(world, { ...TEST_MEMBER, id: 'red-1', name: '赤-1', team: 'red' }, pair[1], DEFAULT_RULES);
+  me.intent.yaw = 0;
+  enemy.intent.yaw = Math.PI;
+  const all = [me, enemy];
+  const brain = brainFor(world, me, all, () => null, seed);
+  const loop = aiLoop(world, all, [brain]);
+  return { world, me, enemy, brain, run: loop.run };
 }
