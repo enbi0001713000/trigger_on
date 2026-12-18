@@ -49,8 +49,10 @@ export type Order =
   | { kind: 'move'; point: Vec3 }
   | { kind: 'focus'; targetId: string };
 
-export function forward(yaw: number): Vec3 {
-  return { x: Math.sin(yaw), y: 0, z: Math.cos(yaw) };
+/** Facing direction; with a pitch, the aim direction (unit length). */
+export function forward(yaw: number, pitch = 0): Vec3 {
+  const cp = Math.cos(pitch);
+  return { x: Math.sin(yaw) * cp, y: Math.sin(pitch), z: Math.cos(yaw) * cp };
 }
 
 export function right(yaw: number): Vec3 {

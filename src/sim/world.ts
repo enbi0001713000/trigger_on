@@ -12,6 +12,11 @@ import type { Vec3 } from '../core/types';
 
 export const GRAVITY_Y = -20;
 
+/** Collision layers: world raycasts see only static geometry; characters collide with statics, not each other. */
+export const LAYER_STATIC = 1;
+export const LAYER_CHARACTER = 2;
+const STATIC_ONLY = { membership: LAYER_STATIC, collideWith: LAYER_STATIC };
+
 export interface WorldDeps {
   havok: unknown;
   recast: unknown;
@@ -74,7 +79,8 @@ export async function createWorld(
   const { meshes, halfSize } = buildStatics(scene);
   for (const m of meshes) {
     m.computeWorldMatrix(true);
-    new PhysicsAggregate(m, PhysicsShapeType.BOX, { mass: 0 }, scene);
+    const agg = new PhysicsAggregate(m, PhysicsShapeType.BOX, { mass: 0 }, scene);
+    agg.shape.filterMembershipMask = LAYER_STATIC;
   }
 
   const nav = await CreateNavigationPluginAsync({ instance: deps.recast });
@@ -88,7 +94,7 @@ export async function createWorld(
     physics,
     halfSize,
     raycast(from, to) {
-      physics.raycastToRef(toV(from), toV(to), result);
+      physics.raycastToRef(toV(from), toV(to), result, STATIC_ONLY);
       if (!result.hasHit) return { hit: false, fraction: 1, point: { ...to } };
       const p = result.hitPointWorld;
       const total = Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z) || 1;

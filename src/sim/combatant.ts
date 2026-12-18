@@ -4,7 +4,7 @@ import { createBody, moveMultipliers, type BodyState } from '../core/body';
 import { createHands, type HandsState, type Loadout } from '../core/loadout';
 import { emptyIntent, forward, right, type Intent, type Order, type TeamId, type Vec3 } from '../core/types';
 import type { MatchRules } from '../data/rules';
-import { GRAVITY_Y, type World } from './world';
+import { GRAVITY_Y, LAYER_CHARACTER, LAYER_STATIC, type World } from './world';
 
 export interface MemberDef {
   id: string;
@@ -62,6 +62,8 @@ export class Combatant {
       { capsuleHeight: MOVE.capsuleHeight, capsuleRadius: MOVE.capsuleRadius },
       world.scene,
     );
+    this.controller.shape.filterMembershipMask = LAYER_CHARACTER;
+    this.controller.shape.filterCollideMask = LAYER_STATIC;
     this.lastFeet = { ...spawnFeet };
   }
 

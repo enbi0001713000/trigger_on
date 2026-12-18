@@ -1,0 +1,96 @@
+import { expect, test } from 'vitest';
+import { duel } from './helpers';
+
+test('blade aimed at the chest core is an instant vital out', async () => {
+  const t = await duel({ dist: 1.5, A: ['blade'] });
+  t.aimAt(t.B, 1.3);
+  t.press('right');
+  t.run(0.3);
+  expect(t.B.body.outCause).toBe('vital');
+});
+
+test('blade out of range does nothing', async () => {
+  const t = await duel({ dist: 3.0, A: ['blade'] });
+  t.aimAt(t.B, 1.3);
+  t.press('right');
+  t.run(0.3);
+  expect(t.B.body.gauge).toBe(t.B.body.maxGauge);
+});
+
+test('straight shot at 5m: 4 pellets x 8 on the torso, costs 6', async () => {
+  const t = await duel({ dist: 5, A: ['straightShot'] });
+  t.aimAt(t.B, 1.05); // aimed at the belly, all 4 pellets miss the vital core and hit the torso
+  t.press('right');
+  t.run(0.5);
+  expect(t.B.body.maxGauge - t.B.body.gauge).toBe(32);
+  expect(t.A.body.maxGauge - t.A.body.gauge).toBe(6);
+});
+
+test('cooldown blocks a second shot within 0.6s', async () => {
+  const t = await duel({ dist: 5, A: ['straightShot'] });
+  t.aimAt(t.B, 1.05);
+  t.press('right');
+  t.run(0.2);
+  t.press('right');
+  t.run(0.3);
+  expect(t.A.body.maxGauge - t.A.body.gauge).toBe(6);
+});
+
+test('wall stops bullets', async () => {
+  const t = await duel({ dist: 5, A: ['straightShot'], wallAtZ: 2.5 });
+  t.aimAt(t.B, 1.05);
+  t.press('right');
+  t.run(0.5);
+  expect(t.B.body.gauge).toBe(t.B.body.maxGauge);
+});
+
+test('homing bullets reach a target that steps sideways', async () => {
+  const t = await duel({ dist: 25, A: ['homingShot'] });
+  t.aimAt(t.B, 1.3);
+  t.press('right');
+  t.B.intent.moveX = 1;
+  t.run(1.5);
+  expect(t.B.body.gauge).toBeLessThan(t.B.body.maxGauge);
+});
+
+test('sniper headshot at 100m is a vital out', async () => {
+  const t = await duel({ dist: 100, A: ['sniperRifle'] });
+  t.aimAt(t.B, 1.62);
+  t.press('right');
+  t.run(0.05);
+  expect(t.B.body.outCause).toBe('vital');
+});
+
+test('sniper cannot fire with a lost arm', async () => {
+  const t = await duel({ dist: 50, A: ['sniperRifle'] });
+  t.A.body.limbs.armL.lost = true;
+  t.aimAt(t.B, 1.62);
+  t.press('right');
+  t.run(0.05);
+  expect(t.B.body.out).toBe(false);
+});
+
+test('no shot when gauge would not stay above cost', async () => {
+  const t = await duel({ dist: 5, A: ['straightShot'] });
+  t.A.body.gauge = 6;
+  t.aimAt(t.B, 1.05);
+  t.press('right');
+  t.run(0.5);
+  expect(t.B.body.gauge).toBe(t.B.body.maxGauge);
+});
+
+test('bullets pass through teammates', async () => {
+  const t = await duel({ dist: 5, A: ['straightShot'], allyBetween: true });
+  t.aimAt(t.B, 1.05);
+  t.press('right');
+  t.run(0.5);
+  expect(t.ally!.body.gauge).toBe(t.ally!.body.maxGauge);
+  expect(t.B.body.gauge).toBeLessThan(t.B.body.maxGauge);
+});
+
+test('every shot emits a ShotEvent', async () => {
+  const t = await duel({ dist: 5, A: ['straightShot'] });
+  t.press('right');
+  t.run(0.1);
+  expect(t.shots).toHaveLength(1);
+});

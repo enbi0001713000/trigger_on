@@ -1,6 +1,8 @@
 import { expect, test } from 'vitest';
 import { FixedStepper } from '../../src/sim/stepper';
-import { makeTestWorld, v } from './helpers';
+import { makeTestWorld, TEST_MEMBER, v } from './helpers';
+import { Combatant } from '../../src/sim/combatant';
+import { DEFAULT_RULES } from '../../src/data/rules';
 
 test('navmesh path goes around the box', async () => {
   const world = await makeTestWorld();
@@ -31,4 +33,10 @@ test('closestWalkable finds the ground from far below, away from the origin', as
   expect(c.x).toBeCloseTo(30, 0);
   expect(c.z).toBeCloseTo(30, 0);
   expect(Math.abs(c.y)).toBeLessThan(0.5);
+});
+
+test('raycast sees terrain only, not combatants', async () => {
+  const world = await makeTestWorld();
+  new Combatant(world, TEST_MEMBER, { x: 0, y: 0, z: -10 }, DEFAULT_RULES);
+  expect(world.raycast(v(0, 1.2, -20), v(0, 1.2, -1)).hit).toBe(false);
 });
