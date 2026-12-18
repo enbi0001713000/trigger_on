@@ -4,18 +4,23 @@ import { Vector3 } from '@babylonjs/core/Maths/math.vector.js';
 import { twoHandedActive } from '../core/loadout';
 import { DEFAULT_RULES } from '../data/rules';
 import { M1_TEAMS } from '../data/teams';
-import { MatchSim } from '../sim/match';
+import type { Combatant } from '../sim/combatant';
+import { MatchSim, type MatchResult } from '../sim/match';
 import { AvatarView } from './avatarView';
 import { ShoulderCamera } from './camera';
 import { loadBrowserDeps } from './deps.browser';
 import { EffectsView } from './effectsView';
+import { Hud } from './hud';
 import { InputState, resolveCommand } from './input';
+import { closeScreens, setStatus, showPause } from './screens';
+import { nextSpectateTarget } from './spectate';
+import { TEXT } from './text';
 import { addStreets, applyToonStyle } from './toon';
 
 /** The member the player controls (or watches, in autoplay). */
 export const PLAYER_ID = 'blue-1';
 
-/** Camera distances (m) over which the player's own figure fades in. */
+/** Camera distances (m) over which the watched figure fades in. */
 const FADE_NEAR = 0.6;
 const FADE_FAR = 1.8;
 
@@ -23,6 +28,12 @@ export interface MatchOptions {
   seed: number;
   autoplay: boolean;
   timeLimit?: number;
+  /** Overlay for the HUD and the pause screen. Without it the match runs bare (no HUD). */
+  ui?: HTMLElement;
+  /** Called once when the match ends. */
+  onEnd?: (result: MatchResult) => void;
+  /** 「タイトルへ」 on the pause screen. */
+  onQuit?: () => void;
 }
 
 export interface MatchHandle {
@@ -53,15 +64,49 @@ export async function startMatch(canvas: HTMLCanvasElement, opts: MatchOptions):
   });
 
   applyToonStyle(scene, [...sim.statics.visuals, ...addStreets(scene, sim.statics.halfSize)]);
-  const avatars = sim.combatants.map((c) => new AvatarView(scene, c, () => sim.time));
+  const avatars = new Map(sim.combatants.map((c) => [c, new AvatarView(scene, c, () => sim.time)] as const));
   const effects = new EffectsView(scene, sim);
   const camera = new ShoulderCamera(scene, sim.world);
   const player = sim.player()!;
-  const playerAvatar = avatars[sim.combatants.indexOf(player)];
+  const ui = opts.ui ?? null;
+  const hud = ui ? new Hud(ui, sim) : null;
 
   const input = opts.autoplay ? null : new InputState(player.yaw, player.pitch);
   const teammates = sim.combatants.filter((c) => c.team === player.team && c !== player);
+  const locked = () => document.pointerLockElement === canvas;
+  const clock = () => performance.now() / 1000;
 
+  // --- Pause -------------------------------------------------------------------------------
+  // A played match waits for a click unless the title's click already locked the pointer.
+  let paused = !opts.autoplay && !locked();
+  /** Paused only until the first click on the game (no pause screen). */
+  let waitingForClick = paused;
+  let disposed = false;
+  const pauseListeners: ((p: boolean) => void)[] = [];
+  const setPaused = (p: boolean): void => {
+    if (p === paused || disposed) return;
+    paused = p;
+    if (!p && ui) closeScreens(ui);
+    for (const fn of pauseListeners) fn(p);
+  };
+  const resume = (): void => {
+    waitingForClick = false;
+    if (ui) setStatus(ui, '');
+    if (input && !locked()) canvas.requestPointerLock?.()?.catch?.(() => undefined);
+    setPaused(false);
+  };
+  /** Focus or pointer lock lost: drop held input and stop the clock, with the pause screen once playing. */
+  const suspend = (): void => {
+    input?.clear();
+    // Give the cursor back so the pause screen can be clicked (a blur does not always release the lock).
+    if (locked()) document.exitPointerLock();
+    if (sim.result || disposed || paused) return;
+    setPaused(true);
+    if (ui && !waitingForClick) showPause(ui, resume, () => opts.onQuit?.());
+  };
+  if (ui && waitingForClick) setStatus(ui, TEXT.clickToPlay);
+
+  // --- Orders and spectating ---------------------------------------------------------------
   const issueCommand = (): void => {
     const choice = input?.consumeCommand();
     if (!choice || player.isOut) return;
@@ -77,26 +122,45 @@ export async function startMatch(canvas: HTMLCanvasElement, opts: MatchOptions):
     if (order) for (const t of teammates) sim.setOrder(t.id, order);
   };
 
+  let watched: Combatant | null = null;
+  let faded: AvatarView | null = null;
+  let showFps = false;
+
   const views = {
     update(): void {
-      for (const a of avatars) a.update();
+      for (const a of avatars.values()) a.update();
       effects.update();
-      const scoped = input?.scoped ?? false;
-      camera.follow(player, scoped);
-      // See through the member when the camera is pulled in close behind (a wall or cover at the back).
-      playerAvatar.setOpacity((camera.distance - FADE_NEAR) / (FADE_FAR - FADE_NEAR));
+      let target = player;
+      const spectating = player.isOut;
+      if (spectating) {
+        if (!watched || watched.isOut) watched = nextSpectateTarget(sim.combatants, player, watched);
+        target = watched ?? player;
+        camera.spectate(target);
+      } else {
+        camera.follow(player, input?.scoped ?? false);
+      }
+      // See through the watched figure when the camera is pulled in close behind it.
+      const av = avatars.get(target)!;
+      if (faded && faded !== av) faded.setOpacity(1);
+      av.setOpacity((camera.distance - FADE_NEAR) / (FADE_FAR - FADE_NEAR));
+      faded = av;
+
+      if (hud) {
+        hud.setFocus(target, spectating);
+        hud.setScoped(!spectating && (input?.scoped ?? false));
+        hud.showWheel(!spectating && (input?.wheelOpen ?? false), input?.wheelSelection ?? null);
+        hud.setFps(showFps ? engine.getFps() : null);
+        hud.update();
+      }
     },
   };
 
-  // Autoplay runs at once; a played match waits for the first click (pointer lock).
-  let paused = !opts.autoplay;
-  const pauseListeners: ((p: boolean) => void)[] = [];
-  const setPaused = (p: boolean): void => {
-    if (p === paused) return;
-    paused = p;
-    for (const fn of pauseListeners) fn(p);
-  };
-  const clock = () => performance.now() / 1000;
+  sim.on((ev) => {
+    if (ev.type !== 'end') return;
+    input?.clear();
+    if (locked()) document.exitPointerLock();
+    opts.onEnd?.(ev.result);
+  });
 
   views.update();
   engine.runRenderLoop(() => {
@@ -110,30 +174,35 @@ export async function startMatch(canvas: HTMLCanvasElement, opts: MatchOptions):
     scene.render();
   });
 
+  // --- Events ------------------------------------------------------------------------------
   const listeners: [EventTarget, string, EventListener][] = [];
   const listen = <E extends Event>(t: EventTarget, type: string, fn: (e: E) => void): void => {
     t.addEventListener(type, fn as EventListener);
     listeners.push([t, type, fn as EventListener]);
   };
   listen(window, 'resize', () => engine.resize());
+  listen(window, 'blur', suspend);
+  listen<KeyboardEvent>(window, 'keydown', (e) => {
+    if (e.code === 'F3') {
+      e.preventDefault();
+      showFps = !showFps;
+      return;
+    }
+    if (e.code === 'Tab') {
+      e.preventDefault();
+      if (player.isOut && !paused) watched = nextSpectateTarget(sim.combatants, player, watched);
+      return;
+    }
+    if (!input || paused) return;
+    input.keyDown(e.code, clock());
+    if (e.code === 'Space') e.preventDefault();
+  });
   if (input) {
-    const locked = () => document.pointerLockElement === canvas;
-    const suspend = (): void => {
-      input.clear();
-      setPaused(true);
-    };
     listen(canvas, 'click', () => {
-      if (!locked()) canvas.requestPointerLock?.()?.catch?.(() => undefined);
-      setPaused(false);
+      if (waitingForClick || !locked()) resume();
     });
     listen(document, 'pointerlockchange', () => {
       if (!locked()) suspend();
-    });
-    listen(window, 'blur', suspend);
-    listen<KeyboardEvent>(window, 'keydown', (e) => {
-      if (paused) return;
-      input.keyDown(e.code, clock());
-      if (e.code === 'Space' || e.code === 'Tab') e.preventDefault();
     });
     listen<KeyboardEvent>(window, 'keyup', (e) => input.keyUp(e.code, clock()));
     listen<MouseEvent>(window, 'mousemove', (e) => {
@@ -151,16 +220,22 @@ export async function startMatch(canvas: HTMLCanvasElement, opts: MatchOptions):
   return {
     sim,
     input,
-    pause: () => setPaused(true),
-    resume: () => setPaused(false),
+    pause: () => suspend(),
+    resume,
     paused: () => paused,
     fps: () => engine.getFps(),
     onPauseChange: (fn) => void pauseListeners.push(fn),
     dispose(): void {
+      disposed = true;
       engine.stopRenderLoop();
       for (const [t, type, fn] of listeners) t.removeEventListener(type, fn);
-      if (document.pointerLockElement === canvas) document.exitPointerLock();
-      for (const a of avatars) a.dispose();
+      if (locked()) document.exitPointerLock();
+      hud?.dispose();
+      if (ui) {
+        closeScreens(ui);
+        setStatus(ui, '');
+      }
+      for (const a of avatars.values()) a.dispose();
       scene.dispose();
       engine.dispose();
     },

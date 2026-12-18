@@ -13,6 +13,11 @@ const SHOULDER_FOV = 0.9;
 /** How far in front of a wall the camera stops. */
 const WALL_MARGIN = 0.25;
 const LOOK_AHEAD = 10;
+/** Spectating: the share of the remaining turn taken each frame, and how much of the target's pitch is kept. */
+const SPECTATE_EASE = 0.1;
+const SPECTATE_PITCH = 0.5;
+
+const wrapAngle = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
 
 export const clampPitch = (p: number): number => Math.min(PITCH_MAX, Math.max(PITCH_MIN, p));
 
@@ -33,34 +38,56 @@ export class ShoulderCamera {
     scene.activeCamera = this.camera;
   }
 
+  /** Behind the member's shoulder, or through the scope from its eye. */
   follow(c: Combatant, scoped: boolean): void {
-    const pitch = clampPitch(c.pitch);
-    const dir = forward(c.yaw, pitch);
-    let pos: Vec3;
+    this.watched = null;
     if (scoped) {
-      pos = c.eye;
+      const dir = forward(c.yaw, clampPitch(c.pitch));
       this.camera.fov = GEARS.sniperRifle.scopeFovRad;
       this.distance = 0;
-    } else {
-      const f = c.feet;
-      const r = right(c.yaw);
-      // The ray starts above the feet, inside the member's own column, so a wall at the side cannot hide it.
-      const start = { x: f.x, y: f.y + SHOULDER.up, z: f.z };
-      const want = {
-        x: start.x + r.x * SHOULDER.right - dir.x * SHOULDER.back,
-        y: start.y - dir.y * SHOULDER.back,
-        z: start.z + r.z * SHOULDER.right - dir.z * SHOULDER.back,
-      };
-      pos = want;
-      const hit = this.world.raycast(start, want);
-      if (hit.hit) {
-        const len = Math.hypot(want.x - start.x, want.y - start.y, want.z - start.z);
-        const k = Math.max(0, hit.fraction - WALL_MARGIN / len);
-        pos = { x: start.x + (want.x - start.x) * k, y: start.y + (want.y - start.y) * k, z: start.z + (want.z - start.z) * k };
-      }
-      this.camera.fov = SHOULDER_FOV;
-      this.distance = Math.hypot(pos.x - start.x, pos.y - start.y, pos.z - start.z);
+      this.place(c.eye, dir);
+      return;
     }
+    this.shoulder(c.feet, c.yaw, c.pitch);
+  }
+
+  /** Follows someone else's shoulder, easing toward their facing so AI turns do not jerk the view. */
+  spectate(c: Combatant): void {
+    const pitch = clampPitch(c.pitch) * SPECTATE_PITCH;
+    if (!this.watched || this.watched.id !== c.id) {
+      this.watched = { id: c.id, yaw: c.yaw, pitch };
+    } else {
+      this.watched.yaw += wrapAngle(c.yaw - this.watched.yaw) * SPECTATE_EASE;
+      this.watched.pitch += (pitch - this.watched.pitch) * SPECTATE_EASE;
+    }
+    this.shoulder(c.feet, this.watched.yaw, this.watched.pitch);
+  }
+
+  private watched: { id: string; yaw: number; pitch: number } | null = null;
+
+  private shoulder(f: Vec3, yaw: number, rawPitch: number): void {
+    const dir = forward(yaw, clampPitch(rawPitch));
+    const r = right(yaw);
+    // The ray starts above the feet, inside the member's own column, so a wall at the side cannot hide it.
+    const start = { x: f.x, y: f.y + SHOULDER.up, z: f.z };
+    const want = {
+      x: start.x + r.x * SHOULDER.right - dir.x * SHOULDER.back,
+      y: start.y - dir.y * SHOULDER.back,
+      z: start.z + r.z * SHOULDER.right - dir.z * SHOULDER.back,
+    };
+    let pos: Vec3 = want;
+    const hit = this.world.raycast(start, want);
+    if (hit.hit) {
+      const len = Math.hypot(want.x - start.x, want.y - start.y, want.z - start.z);
+      const k = Math.max(0, hit.fraction - WALL_MARGIN / len);
+      pos = { x: start.x + (want.x - start.x) * k, y: start.y + (want.y - start.y) * k, z: start.z + (want.z - start.z) * k };
+    }
+    this.camera.fov = SHOULDER_FOV;
+    this.distance = Math.hypot(pos.x - start.x, pos.y - start.y, pos.z - start.z);
+    this.place(pos, dir);
+  }
+
+  private place(pos: Vec3, dir: Vec3): void {
     this.camera.position.set(pos.x, pos.y, pos.z);
     this.camera.setTarget(new Vector3(pos.x + dir.x * LOOK_AHEAD, pos.y + dir.y * LOOK_AHEAD, pos.z + dir.z * LOOK_AHEAD));
   }

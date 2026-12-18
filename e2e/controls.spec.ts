@@ -7,10 +7,10 @@ test('keyboard drives the player; focus loss pauses and drops held keys', async 
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto('/?seed=7&test=1');
+  await page.getByRole('button', { name: '試合開始' }).click();
   await page.waitForFunction(() => (window as any).__game !== undefined, null, { timeout: 90000 });
-  expect(await page.evaluate(() => (window as any).__game.paused())).toBe(true); // waits for a click
-
-  await page.click('canvas');
+  // Without a pointer lock the match waits for a click on the game.
+  if (await page.evaluate(() => (window as any).__game.paused())) await page.click('canvas');
   await page.waitForFunction(() => !(window as any).__game.paused());
   const t0 = await page.evaluate(() => (window as any).__game.sim.time);
   const a = await feet(page);
@@ -26,7 +26,7 @@ test('keyboard drives the player; focus loss pauses and drops held keys', async 
   expect(await page.evaluate(() => (window as any).__game.sim.time)).toBe(tPaused);
 
   // W is still physically down, but no new keydown arrives: after resuming the member must stand still.
-  await page.click('canvas');
+  await page.getByRole('button', { name: '再開' }).click();
   await page.waitForFunction(() => !(window as any).__game.paused());
   const c = await feet(page);
   await page.waitForFunction((t) => (window as any).__game.sim.time > t + 1, tPaused, { timeout: 30000 });

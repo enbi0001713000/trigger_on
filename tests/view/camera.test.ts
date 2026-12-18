@@ -81,4 +81,25 @@ describe('ShoulderCamera', () => {
     cam.follow(c, false);
     expect(cam.camera.fov).toBeGreaterThan(0.7);
   });
+
+  test('spectating eases toward the target’s facing instead of snapping', async () => {
+    const { c, cam } = await setup({ x: -20, z: 0 }, 0);
+    cam.spectate(c);
+    c.yaw = Math.PI / 2; // the AI turns sharply
+    cam.spectate(c);
+    const d1 = look(cam);
+    expect(Math.atan2(d1.x, d1.z)).toBeGreaterThan(0.05);
+    expect(Math.atan2(d1.x, d1.z)).toBeLessThan(Math.PI / 2 - 0.3);
+    for (let i = 0; i < 120; i++) cam.spectate(c);
+    expect(Math.atan2(look(cam).x, look(cam).z)).toBeCloseTo(Math.PI / 2, 2);
+  });
+
+  test('spectating a new target starts from its own facing', async () => {
+    const { world, c, cam } = await setup({ x: -20, z: 0 }, 0);
+    cam.spectate(c);
+    const other = new Combatant(world, { ...TEST_MEMBER, id: 'blue-2' }, { x: -30, y: 0, z: 10 }, DEFAULT_RULES);
+    other.yaw = -Math.PI / 2;
+    cam.spectate(other);
+    expect(Math.atan2(look(cam).x, look(cam).z)).toBeCloseTo(-Math.PI / 2, 2);
+  });
 });

@@ -1,5 +1,7 @@
 import { startMatch, type MatchHandle } from './view/boot';
 import { parseLaunchParams } from './view/params';
+import { closeScreens, setStatus, showResult, showTitle } from './view/screens';
+import { TEXT } from './view/text';
 
 declare global {
   interface Window {
@@ -9,33 +11,72 @@ declare global {
 }
 
 const params = parseLaunchParams(location.search);
+/** Retries keep a seed given in the URL; otherwise each match gets a new one. */
+const fixedSeed = new URLSearchParams(location.search).has('seed');
+
 const app = document.getElementById('app')!;
 app.textContent = '';
+const ui = document.createElement('div');
+ui.className = 'ui';
+app.appendChild(ui);
 
-const canvas = document.createElement('canvas');
-canvas.id = 'game';
-canvas.style.cssText = 'display:block;width:100vw;height:100vh;outline:none;';
-app.appendChild(canvas);
+let handle: MatchHandle | null = null;
+let canvas: HTMLCanvasElement | null = null;
 
-const status = document.createElement('div');
-status.textContent = '読み込み中…';
-status.style.cssText =
-  'position:fixed;inset:0;display:grid;place-items:center;color:#fff;font:20px sans-serif;pointer-events:none;';
-app.appendChild(status);
+function teardown(): void {
+  handle?.dispose();
+  handle = null;
+  canvas?.remove();
+  canvas = null;
+  delete window.__game;
+  closeScreens(ui);
+  setStatus(ui, '');
+}
 
-startMatch(canvas, { seed: params.seed, autoplay: params.autoplay, timeLimit: params.timeLimit })
-  .then((h) => {
-    if (params.test) window.__game = { sim: h.sim, fps: h.fps, paused: h.paused };
-    if (params.autoplay) {
-      status.remove();
-      return;
-    }
-    const hint = (p: boolean) => (status.style.display = p ? 'grid' : 'none');
-    status.textContent = 'クリックで開始（Esc で一時停止）';
-    hint(h.paused());
-    h.onPauseChange(hint);
+function title(): void {
+  teardown();
+  showTitle(ui, () => play(params.seed));
+}
+
+function play(seed: number): void {
+  teardown();
+  const c = document.createElement('canvas');
+  c.className = 'game';
+  c.style.cssText = 'display:block;width:100vw;height:100vh;outline:none;';
+  app.insertBefore(c, ui);
+  canvas = c;
+  // The click that started the match lets us take the mouse now; the match starts at once if it holds.
+  if (!params.autoplay) c.requestPointerLock?.()?.catch?.(() => undefined);
+  setStatus(ui, TEXT.loading);
+
+  startMatch(c, {
+    seed,
+    autoplay: params.autoplay,
+    timeLimit: params.timeLimit,
+    ui,
+    onEnd: (result) =>
+      showResult(
+        ui,
+        result,
+        () => play(fixedSeed ? seed : Math.floor(Math.random() * 2 ** 31)),
+        () => title(),
+      ),
+    onQuit: () => title(),
   })
-  .catch((err: unknown) => {
-    status.textContent = '読み込みに失敗しました';
-    console.error(err);
-  });
+    .then((h) => {
+      if (canvas !== c) {
+        h.dispose(); // left for the title while loading
+        return;
+      }
+      handle = h;
+      if (!h.paused() || params.autoplay) setStatus(ui, '');
+      if (params.test) window.__game = { sim: h.sim, fps: h.fps, paused: h.paused };
+    })
+    .catch((err: unknown) => {
+      setStatus(ui, TEXT.loadFailed);
+      console.error(err);
+    });
+}
+
+if (params.autoplay) play(params.seed);
+else title();
