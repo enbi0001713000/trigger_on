@@ -1,0 +1,96 @@
+import type { Scene } from '@babylonjs/core/scene.js';
+import type { Mesh } from '@babylonjs/core/Meshes/mesh.js';
+import { Vector3 } from '@babylonjs/core/Maths/math.vector.js';
+import { HavokPlugin } from '@babylonjs/core/Physics/v2/Plugins/havokPlugin.js';
+import { PhysicsAggregate } from '@babylonjs/core/Physics/v2/physicsAggregate.js';
+import { PhysicsShapeType } from '@babylonjs/core/Physics/v2/IPhysicsEnginePlugin.js';
+import { PhysicsRaycastResult } from '@babylonjs/core/Physics/physicsRaycastResult.js';
+import type { PhysicsEngine } from '@babylonjs/core/Physics/v2/physicsEngine.js';
+import '@babylonjs/core/Physics/joinedPhysicsEngineComponent.js';
+import { CreateNavigationPluginAsync, type RecastNavigationJSPluginV2 } from '@babylonjs/addons/navigation/index.js';
+import type { Vec3 } from '../core/types';
+
+export const GRAVITY_Y = -20;
+
+export interface WorldDeps {
+  havok: unknown;
+  recast: unknown;
+}
+
+export interface RaycastHit {
+  hit: boolean;
+  fraction: number;
+  point: Vec3;
+}
+
+export interface World {
+  scene: Scene;
+  nav: RecastNavigationJSPluginV2;
+  physics: PhysicsEngine;
+  halfSize: number;
+  raycast(from: Vec3, to: Vec3): RaycastHit;
+  closestWalkable(p: Vec3): Vec3;
+  dispose(): void;
+}
+
+const NAV_PARAMS = {
+  cs: 0.4,
+  ch: 0.2,
+  walkableSlopeAngle: 35,
+  walkableHeight: 10,
+  walkableClimb: 3,
+  walkableRadius: 2,
+  maxEdgeLen: 12,
+  maxSimplificationError: 1.3,
+  minRegionArea: 8,
+  mergeRegionArea: 20,
+  maxVertsPerPoly: 6,
+  detailSampleDist: 6,
+  detailSampleMaxError: 1,
+};
+
+const toV = (p: Vec3) => new Vector3(p.x, p.y, p.z);
+
+export async function createWorld(
+  scene: Scene,
+  deps: WorldDeps,
+  buildStatics: (scene: Scene) => { meshes: Mesh[]; halfSize: number },
+): Promise<World> {
+  scene.enablePhysics(new Vector3(0, GRAVITY_Y, 0), new HavokPlugin(false, deps.havok));
+  // Physics only advances through FixedStepper.
+  scene.physicsEnabled = false;
+  const physics = scene.getPhysicsEngine() as PhysicsEngine;
+
+  const { meshes, halfSize } = buildStatics(scene);
+  for (const m of meshes) {
+    m.computeWorldMatrix(true);
+    new PhysicsAggregate(m, PhysicsShapeType.BOX, { mass: 0 }, scene);
+  }
+
+  const nav = await CreateNavigationPluginAsync({ instance: deps.recast });
+  nav.createNavMesh(meshes, NAV_PARAMS as never);
+
+  const result = new PhysicsRaycastResult();
+  return {
+    scene,
+    nav,
+    physics,
+    halfSize,
+    raycast(from, to) {
+      physics.raycastToRef(toV(from), toV(to), result);
+      if (!result.hasHit) return { hit: false, fraction: 1, point: { ...to } };
+      const p = result.hitPointWorld;
+      const total = Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z) || 1;
+      const d = Math.hypot(p.x - from.x, p.y - from.y, p.z - from.z);
+      return { hit: true, fraction: d / total, point: { x: p.x, y: p.y, z: p.z } };
+    },
+    closestWalkable(p) {
+      const c = nav.getClosestPoint(toV(p));
+      return { x: c.x, y: c.y, z: c.z };
+    },
+    dispose() {
+      nav.dispose();
+      scene.dispose();
+    },
+  };
+}
