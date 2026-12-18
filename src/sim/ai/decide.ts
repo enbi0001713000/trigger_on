@@ -1,0 +1,70 @@
+import type { Loadout } from '../../core/loadout';
+import type { Hand, Order, Vec3 } from '../../core/types';
+import { GEARS, type GearId } from '../../data/gears';
+
+export type Mode = 'engage' | 'retreat' | 'regroup' | 'holdPoint' | 'seekTarget' | 'investigate' | 'patrol';
+
+export interface DecisionInput {
+  gaugeRatio: number;
+  visibleEnemies: { id: string; dist: number }[];
+  order: Order;
+  focusLastKnown: Vec3 | null;
+  regrouped: boolean;
+  teammatesAlive: number;
+  noise: { pos: Vec3; age: number } | null;
+}
+
+const MOVE_ORDER_ENGAGE_DIST = 30;
+const RETREAT_GAUGE_RATIO = 0.25;
+const NOISE_MEMORY_SEC = 10;
+
+function nearest(list: { id: string; dist: number }[]): { id: string; dist: number } | null {
+  let best: { id: string; dist: number } | null = null;
+  for (const e of list) if (!best || e.dist < best.dist) best = e;
+  return best;
+}
+
+/** First matching rule wins; see the M1 plan, Task 10. */
+export function decide(i: DecisionInput): { mode: Mode; targetId: string | null } {
+  const seen = i.visibleEnemies;
+  if (i.order.kind === 'move') {
+    const close = nearest(seen.filter((e) => e.dist <= MOVE_ORDER_ENGAGE_DIST));
+    return close ? { mode: 'engage', targetId: close.id } : { mode: 'holdPoint', targetId: null };
+  }
+  if (i.order.kind === 'focus') {
+    const id = i.order.targetId;
+    return seen.some((e) => e.id === id) ? { mode: 'engage', targetId: id } : { mode: 'seekTarget', targetId: id };
+  }
+  const closest = nearest(seen);
+  if (closest && i.gaugeRatio < RETREAT_GAUGE_RATIO) return { mode: 'retreat', targetId: closest.id };
+  if (closest) return { mode: 'engage', targetId: closest.id };
+  if (i.order.kind === 'regroup' || (!i.regrouped && i.teammatesAlive > 0)) return { mode: 'regroup', targetId: null };
+  if (i.noise && i.noise.age <= NOISE_MEMORY_SEC) return { mode: 'investigate', targetId: null };
+  return { mode: 'patrol', targetId: null };
+}
+
+/** Distance bands, checked in order. */
+const BANDS: { gear: GearId; fits: (d: number) => boolean }[] = [
+  { gear: 'blade', fits: (d) => d <= 3.5 },
+  { gear: 'sniperRifle', fits: (d) => d >= 40 },
+  { gear: 'straightShot', fits: (d) => d <= 90 },
+  { gear: 'homingShot', fits: (d) => d <= 80 },
+];
+
+/** The hand and slot holding a gear that suits `dist`, preferring the right hand; null if none. */
+export function chooseGear(
+  slots: Loadout,
+  armOk: { right: boolean; left: boolean },
+  dist: number,
+): { hand: Hand; slot: number } | null {
+  for (const band of BANDS) {
+    if (!band.fits(dist)) continue;
+    if (GEARS[band.gear].twoHanded && !(armOk.right && armOk.left)) continue;
+    for (const hand of ['right', 'left'] as const) {
+      if (!armOk[hand]) continue;
+      const slot = slots[hand].indexOf(band.gear);
+      if (slot >= 0) return { hand, slot };
+    }
+  }
+  return null;
+}
