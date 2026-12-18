@@ -4,10 +4,10 @@ import { checkEnd, type EndReason } from '../core/matchFlow';
 import { createRng } from '../core/rng';
 import { ScoreBook, type ScoreRow } from '../core/scoring';
 import type { Intent, Order, TeamId } from '../core/types';
+import { AI_SKILLS } from '../data/difficulty';
 import type { MatchRules } from '../data/rules';
 import type { TeamDef } from '../data/teams';
 import { Brain } from './ai/brain';
-import { AI_SKILL_NORMAL } from './ai/perception';
 import { buildCityStatics, planCity, type CityPlan, type CityStatics } from './cityMap';
 import { CombatSystem, type DamageEvent } from './combat';
 import { Combatant } from './combatant';
@@ -38,7 +38,7 @@ export type MatchEvent =
   | { type: 'out'; victim: Combatant; cause: 'gauge' | 'vital' | 'self'; credited: TeamId | null; time: number }
   | { type: 'end'; result: MatchResult };
 
-const THINK_EVERY_TICKS = Math.round(60 / AI_SKILL_NORMAL.thinkHz);
+const THINK_EVERY_TICKS = Math.round(60 / AI_SKILLS.normal.thinkHz);
 const SPAWN_MIN_DIST = 25;
 
 export class MatchSim {
@@ -109,7 +109,7 @@ export class MatchSim {
           all: () => this.combatants,
           leaderOf: (x) => this.leaderOf(x),
           rng: createRng(setup.seed * 1000 + i + 3),
-          skill: AI_SKILL_NORMAL,
+          skill: AI_SKILLS.hard,
         }),
       );
     });

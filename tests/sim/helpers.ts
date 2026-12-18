@@ -14,7 +14,8 @@ import { CombatSystem, type ShotEvent } from '../../src/sim/combat';
 import { SupportSystem } from '../../src/sim/support';
 import { GearInput } from '../../src/sim/gearInput';
 import { Brain } from '../../src/sim/ai/brain';
-import { AI_SKILL_NORMAL } from '../../src/sim/ai/perception';
+import type { AiSkill } from '../../src/sim/ai/perception';
+import { AI_SKILLS } from '../../src/data/difficulty';
 import { pickSpawnPoints } from '../../src/sim/spawn';
 import { MatchSim } from '../../src/sim/match';
 import { M1_TEAMS } from '../../src/data/teams';
@@ -268,8 +269,15 @@ function aiLoop(world: World, all: Combatant[], brains: Brain[]) {
   return { run: (seconds: number) => void stepper.advanceSim(seconds), combat, support };
 }
 
-function brainFor(world: World, c: Combatant, all: Combatant[], leaderOf: (c: Combatant) => Combatant | null, seed: number): Brain {
-  return new Brain(c, { world, all: () => all, leaderOf, rng: createRng(seed), skill: AI_SKILL_NORMAL });
+function brainFor(
+  world: World,
+  c: Combatant,
+  all: Combatant[],
+  leaderOf: (c: Combatant) => Combatant | null,
+  seed: number,
+  skill: AiSkill = AI_SKILLS.hard,
+): Brain {
+  return new Brain(c, { world, all: () => all, leaderOf, rng: createRng(seed), skill });
 }
 
 /** A blue AI team of 3 in the seeded city. members[0] leads; `member` is members[1]. */
@@ -320,7 +328,7 @@ export async function cityTeam(seed: number, opts: { scatter?: number } = {}) {
 }
 
 /** An AI (blue) and a motionless enemy (red) `dist` apart along a street with a clear line of sight. */
-export async function cityDuelAI(seed: number, dist: number) {
+export async function cityDuelAI(seed: number, dist: number, skill: AiSkill = AI_SKILLS.hard) {
   const world = await makeCityWorld(seed);
   const onMesh = (p: Vec3) => dist2D(world.closestWalkable(p), p) < 0.3;
   let pair: [Vec3, Vec3] | null = null;
@@ -342,7 +350,7 @@ export async function cityDuelAI(seed: number, dist: number) {
   me.intent.yaw = 0;
   enemy.intent.yaw = Math.PI;
   const all = [me, enemy];
-  const brain = brainFor(world, me, all, () => null, seed);
+  const brain = brainFor(world, me, all, () => null, seed, skill);
   const loop = aiLoop(world, all, [brain]);
   return { world, me, enemy, brain, run: loop.run };
 }

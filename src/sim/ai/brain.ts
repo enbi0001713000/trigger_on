@@ -56,7 +56,6 @@ const FIRE_MAX: Record<GearId, number> = {
   shield: 0,
   jumpPad: 0,
 };
-const AIM_SETTLED = 0.35;
 
 const d2 = (a: Vec3, b: Vec3) => Math.hypot(a.x - b.x, a.z - b.z);
 const d3 = (a: Vec3, b: Vec3) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
@@ -71,6 +70,8 @@ export class Brain {
   private readonly lastSeen = new Map<string, Vec3>();
   private readonly firstSeen = new Map<string, number>();
   private visible = new Set<string>();
+  /** When each enemy now in sight came into sight; it is spotted once in sight for skill.spotSec. */
+  private readonly sightSince = new Map<string, number>();
   private aimErr = { yaw: 0, pitch: 0 };
   private trail: { t: number; pos: Vec3 }[] = [];
   private trailFor: string | null = null;
@@ -91,6 +92,16 @@ export class Brain {
     private readonly ctx: BrainContext,
   ) {}
 
+  /** This think's aim error, radians. */
+  get aimError(): { yaw: number; pitch: number } {
+    return { ...this.aimErr };
+  }
+
+  /** Whether the enemy is spotted: in sight for at least the skill's spot time. */
+  spotted(id: string): boolean {
+    return this.visible.has(id);
+  }
+
   /** A shot was fired somewhere. Enemy shots within hearing range become the latest noise. */
   hear(e: ShotEvent): void {
     if (e.shooter.team === this.self.team || this.self.isOut) return;
@@ -106,7 +117,12 @@ export class Brain {
     const seen: { id: string; dist: number }[] = [];
     const nowVisible = new Set<string>();
     for (const e of all) {
-      if (e.team === me.team || e.isOut || !canSee(world, me, e, skill)) continue;
+      if (e.team === me.team || e.isOut || !canSee(world, me, e, skill)) {
+        this.sightSince.delete(e.id);
+        continue;
+      }
+      if (!this.sightSince.has(e.id)) this.sightSince.set(e.id, now);
+      if (now - this.sightSince.get(e.id)! < skill.spotSec) continue;
       nowVisible.add(e.id);
       seen.push({ id: e.id, dist: d3(me.feet, e.feet) });
       this.lastSeen.set(e.id, e.feet);
@@ -137,7 +153,7 @@ export class Brain {
 
     // Aim error stays within ±aimErrorDeg: triangular (centre-heavy), and it settles while tracking one target.
     const tracked = this.targetId ? now - (this.firstSeen.get(this.targetId) ?? now) : 0;
-    const settle = Math.max(AIM_SETTLED, 1 - tracked / AIM_SETTLE_SEC);
+    const settle = Math.max(skill.aimSettleFloor, 1 - tracked / AIM_SETTLE_SEC);
     const err = skill.aimErrorDeg * DEG * settle;
     const tri = () => (rng.next() + rng.next() - 1) * err;
     this.aimErr = { yaw: tri(), pitch: tri() };
