@@ -1,4 +1,4 @@
-import { applyHit, spendGauge, type Hit, type HitOutcome } from '../core/body';
+import { absorbWithShield, applyHit, spendGauge, type Hit, type HitOutcome } from '../core/body';
 import { raycastBody, segmentDisc } from '../core/hitGeometry';
 import { usableGear } from '../core/loadout';
 import type { Rng } from '../core/rng';
@@ -144,6 +144,30 @@ export class CombatSystem {
     }
     for (let i = this.projectiles.length - 1; i >= 0; i--) if (!this.projectiles[i].alive) this.projectiles.splice(i, 1);
     for (let i = this.flashes.length - 1; i >= 0; i--) if (now - this.flashes[i].time > FLASH_LIFE) this.flashes.splice(i, 1);
+  }
+
+  /**
+   * The shield pays from its owner's gauge (never below 1). That payment counts as damage from the
+   * attacker; whatever the shield cannot pay goes through to the torso, never as a vital hit.
+   */
+  private hitShield(b: Blocker, attacker: Combatant, damage: number, now: number): void {
+    const owner = b.owner;
+    if (owner.isOut) return;
+    const before = owner.body.gauge;
+    const passed = absorbWithShield(owner.body, damage, b.absorbRatio);
+    const absorbed = before - owner.body.gauge;
+    const base = { part: 'torso' as const, vitalCore: false, lethal: false, attackerId: attacker.id, attackerTeam: attacker.team };
+    if (absorbed > 0) {
+      owner.lastDamagedAt = now;
+      this.hooks.onDamage({
+        victim: owner,
+        attacker,
+        hit: { ...base, damage: absorbed },
+        outcome: { gaugeDamage: absorbed, lostLimb: null, becameOut: false },
+        time: now,
+      });
+    }
+    if (passed > 0) this.applyHitTo(owner, attacker, { ...base, damage: passed }, now);
   }
 
   applyHitTo(victim: Combatant, attacker: Combatant, hit: Hit, now: number): void {
@@ -293,8 +317,12 @@ export class CombatSystem {
   }
 
   private resolveHit(attacker: Combatant, gear: GearId, hit: SegmentHit, now: number): void {
-    if (hit.kind !== 'body') return; // A blocker or terrain stops the attack. (Shield absorption: Task 9.)
     const def = GEARS[gear];
+    if (hit.kind === 'terrain') return;
+    if (hit.kind === 'blocker') {
+      this.hitShield(hit.blocker, attacker, def.damage, now);
+      return;
+    }
     this.applyHitTo(
       hit.victim,
       attacker,

@@ -11,6 +11,8 @@ import { FixedStepper } from '../../src/sim/stepper';
 import { DEFAULT_RULES } from '../../src/data/rules';
 import { emptyIntent, type Hand, type Intent, type Vec3 } from '../../src/core/types';
 import { CombatSystem, type ShotEvent } from '../../src/sim/combat';
+import { SupportSystem } from '../../src/sim/support';
+import { GEARS } from '../../src/data/gears';
 import type { GearId } from '../../src/data/gears';
 
 export const v = (x: number, y: number, z: number) => new Vector3(x, y, z);
@@ -84,6 +86,7 @@ export interface Duel {
   B: Combatant;
   ally?: Combatant;
   combat: CombatSystem;
+  support: SupportSystem;
   shots: ShotEvent[];
   /** Points A's intent at `target`'s feet + height, from A's eye. */
   aimAt(target: Combatant, height: number): void;
@@ -142,28 +145,36 @@ export async function duel(opts: {
   };
   const ally = opts.allyBetween ? addAlly({ at: { x: 0, y: 0, z: opts.dist / 2 } }) : undefined;
 
+  let now = 0;
   const shots: ShotEvent[] = [];
+  const support = new SupportSystem(rules);
   const combat = new CombatSystem(world, rules, createRng(1), {
     onDamage: () => {},
     onShot: (e) => shots.push(e),
-    blockers: () => [],
+    blockers: () => support.blockers(all, now),
   });
 
-  let now = 0;
   const prevHeld = new Map<string, boolean>();
   const oneTick: Hand[] = [];
   const trackers: (() => void)[] = [];
   const stepper = new FixedStepper(world, (dt) => {
     for (const c of all) c.step(dt);
+    // Support input goes first for everyone, so a shield raised this tick already blocks this tick's shots.
+    const uses: { c: Combatant; hand: Hand; pressed: boolean; held: boolean; isSupport: boolean }[] = [];
     for (const c of all) {
       for (const hand of ['right', 'left'] as const) {
         const held = hand === 'right' ? c.intent.useRight : c.intent.useLeft;
         const key = `${c.id}:${hand}`;
         const pressed = held && !prevHeld.get(key);
         prevHeld.set(key, held);
-        combat.handleUse(c, hand, pressed, held, now, all);
+        const slot = c.hands[hand];
+        const gear = slot.slots[slot.active];
+        uses.push({ c, hand, pressed, held, isSupport: gear !== null && GEARS[gear].kind === 'support' });
       }
     }
+    for (const u of uses) if (u.isSupport) support.handleUse(u.c, u.hand, u.pressed, u.held, now);
+    for (const u of uses) if (!u.isSupport) combat.handleUse(u.c, u.hand, u.pressed, u.held, now, all);
+    support.tick(now, all);
     combat.tick(dt, now, all);
     for (const hand of oneTick.splice(0)) {
       if (hand === 'right') A.intent.useRight = false;
@@ -186,6 +197,7 @@ export async function duel(opts: {
     B,
     ally,
     combat,
+    support,
     shots,
     aimAt(target, height) {
       const f = target.feet;

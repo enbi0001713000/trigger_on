@@ -45,6 +45,7 @@ export class Combatant {
   private vy = 0;
   /** True from a jump or launch until the vertical velocity turns downward, so the ground check cannot cancel it. */
   private rising = false;
+  private onGround = false;
   private readonly velocity = new Vector3();
 
   constructor(
@@ -86,6 +87,11 @@ export class Combatant {
     return { x: f.x, y: f.y + 1.3, z: f.z };
   }
 
+  /** Standing on something as of the last step (false while rising from a jump or launch). */
+  get grounded(): boolean {
+    return this.onGround && !this.rising;
+  }
+
   get isOut(): boolean {
     return this.body.out;
   }
@@ -113,6 +119,7 @@ export class Combatant {
     if (this.rising && this.vy <= 0) this.rising = false;
     const support = cc.checkSupport(dt, DOWN);
     const grounded = !this.rising && support.supportedState === CharacterSupportedState.SUPPORTED;
+    this.onGround = grounded;
     const current = cc.getVelocity();
     let vx: number;
     let vz: number;
