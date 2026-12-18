@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { DEFAULT_RULES } from '../../src/data/rules';
 import { emptyIntent } from '../../src/core/types';
 import type { MatchEvent } from '../../src/sim/match';
@@ -54,4 +54,13 @@ test('a player switch request applies once, however many ticks the frame runs', 
   m.setPlayerIntent({ ...emptyIntent(), yaw: p.yaw, switchRight: -1 });
   m.stepper.advanceSim(4 / 60); // one long frame (an even number of cycles would land back on slot 0)
   expect(p.hands.right.active).toBe(1);
+}, 120000);
+
+test('dispose frees the navmesh and the scene', async () => {
+  const m = await makeMatch({ seed: 1 });
+  const destroy = vi.spyOn(m.world.nav.navMesh!, 'destroy');
+  m.dispose();
+  expect(destroy).toHaveBeenCalledTimes(1);
+  expect(m.world.scene.isDisposed).toBe(true);
+  expect(m.combatants.every((c) => c.feet !== undefined)).toBe(true); // retired, still readable
 }, 120000);

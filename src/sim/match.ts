@@ -189,6 +189,13 @@ export class MatchSim {
     }
   }
 
+  /** Frees the match's physics characters, navmesh and scene. The sim must not tick afterwards. */
+  dispose(): void {
+    for (const c of this.combatants) c.retire();
+    this.listeners.clear();
+    this.world.dispose();
+  }
+
   /** AI teams follow their first living member; the player's team follows the player while the player is in. */
   private leaderOf(c: Combatant): Combatant | null {
     const p = this.playerC;

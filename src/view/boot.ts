@@ -236,7 +236,7 @@ export async function startMatch(canvas: HTMLCanvasElement, opts: MatchOptions):
         setStatus(ui, '');
       }
       for (const a of avatars.values()) a.dispose();
-      scene.dispose();
+      sim.dispose(); // navmesh, physics characters and the scene
       engine.dispose();
     },
   };
