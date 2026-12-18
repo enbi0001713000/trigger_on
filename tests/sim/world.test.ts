@@ -24,3 +24,11 @@ test('stepper caps a long frame at MAX_FRAME_ADVANCE', async () => {
   expect(ticks).toBe(18);
   expect(s.advanceSim(2)).toBe(120);
 });
+
+test('closestWalkable finds the ground from far below, away from the origin', async () => {
+  const world = await makeTestWorld();
+  const c = world.closestWalkable({ x: 30, y: -30, z: 30 });
+  expect(c.x).toBeCloseTo(30, 0);
+  expect(c.z).toBeCloseTo(30, 0);
+  expect(Math.abs(c.y)).toBeLessThan(0.5);
+});

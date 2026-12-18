@@ -52,6 +52,13 @@ const NAV_PARAMS = {
   detailSampleMaxError: 1,
 };
 
+const CLOSEST_SEARCH = [
+  { x: 1, y: 1, z: 1 },
+  { x: 4, y: 4, z: 4 },
+  { x: 16, y: 60, z: 16 },
+  { x: 64, y: 200, z: 64 },
+];
+
 const toV = (p: Vec3) => new Vector3(p.x, p.y, p.z);
 
 export async function createWorld(
@@ -89,8 +96,12 @@ export async function createWorld(
       return { hit: true, fraction: d / total, point: { x: p.x, y: p.y, z: p.z } };
     },
     closestWalkable(p) {
-      const c = nav.getClosestPoint(toV(p));
-      return { x: c.x, y: c.y, z: c.z };
+      // Widen the search box until a polygon is found; a failed query returns garbage, not the input.
+      for (const halfExtents of CLOSEST_SEARCH) {
+        const r = nav.navMeshQuery.findClosestPoint(p, { halfExtents });
+        if (r.success && r.polyRef !== 0) return { x: r.point.x, y: r.point.y, z: r.point.z };
+      }
+      return { ...p };
     },
     dispose() {
       nav.dispose();
