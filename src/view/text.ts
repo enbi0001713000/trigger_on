@@ -6,6 +6,7 @@ import { GEARS, type GearId } from '../data/gears';
 export const TEXT = {
   title: '部隊ランク戦（仮）',
   start: '試合開始',
+  difficulty: '難易度',
   controls: 'WASD 移動 / Space ジャンプ / Shift ダッシュ / 左クリック 右手 / 右クリック 左手 / E・Q 切り替え / C 指示 / Esc 一時停止',
   clickToPlay: 'クリックで開始（Esc で一時停止）',
   loading: '読み込み中…',

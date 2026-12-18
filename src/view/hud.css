@@ -397,6 +397,33 @@
   display: flex;
   gap: 12px;
 }
+.screen-difficulty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.screen-difficulty-label {
+  margin-right: 6px;
+  font-size: 15px;
+  font-weight: 600;
+  opacity: 0.9;
+}
+.screen-button.screen-choice {
+  min-width: 104px;
+  padding: 8px 16px;
+  font-size: 16px;
+}
+.screen-button.screen-choice[aria-pressed='true'] {
+  color: #10223f;
+  background: #8fd3ff;
+  border-color: #8fd3ff;
+}
+.screen-button.screen-choice[aria-pressed='true']:hover,
+.screen-button.screen-choice[aria-pressed='true']:focus-visible {
+  background: #c2e7ff;
+}
 .screen-button {
   min-width: 140px;
   padding: 10px 22px;

@@ -1,4 +1,5 @@
 import type { TeamId } from '../core/types';
+import { DIFFICULTIES, DIFFICULTY_LABEL, type Difficulty } from '../data/difficulty';
 import { M1_TEAMS } from '../data/teams';
 import type { MatchResult } from '../sim/match';
 import { TEAM_COLORS } from './palette';
@@ -37,10 +38,26 @@ const then = (root: HTMLElement, fn: () => void) => () => {
   fn();
 };
 
-export function showTitle(root: HTMLElement, onStart: () => void): void {
+/** The title: a difficulty choice (one pressed button of three) above 試合開始, which starts with that choice. */
+export function showTitle(root: HTMLElement, difficulty: Difficulty, onStart: (d: Difficulty) => void): void {
   const p = screen(root, 'title');
   el('h1', 'screen-logo', p, TEXT.title);
-  button(p, TEXT.start, then(root, onStart), true).focus();
+  let chosen = difficulty;
+  const group = el('div', 'screen-difficulty', p);
+  group.setAttribute('role', 'group');
+  const label = el('span', 'screen-difficulty-label', group, TEXT.difficulty);
+  label.id = 'difficulty-label';
+  group.setAttribute('aria-labelledby', label.id);
+  const buttons = DIFFICULTIES.map((d) => {
+    const b = button(group, DIFFICULTY_LABEL[d], () => {
+      chosen = d;
+      for (const [i, x] of buttons.entries()) x.setAttribute('aria-pressed', String(DIFFICULTIES[i] === chosen));
+    });
+    b.classList.add('screen-choice');
+    b.setAttribute('aria-pressed', String(d === chosen));
+    return b;
+  });
+  button(p, TEXT.start, then(root, () => onStart(chosen)), true).focus();
   el('p', 'screen-controls', p, TEXT.controls);
 }
 
