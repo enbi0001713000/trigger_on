@@ -33,7 +33,10 @@ export interface World {
   dispose(): void;
 }
 
+// maxObstacles: 0 keeps a solo navmesh. Left undefined, the plugin silently builds a tile cache,
+// which truncates a 200m map partway across.
 const NAV_PARAMS = {
+  maxObstacles: 0,
   cs: 0.4,
   ch: 0.2,
   walkableSlopeAngle: 35,
@@ -68,7 +71,8 @@ export async function createWorld(
   }
 
   const nav = await CreateNavigationPluginAsync({ instance: deps.recast });
-  nav.createNavMesh(meshes, NAV_PARAMS as never);
+  // The plugin mutates the parameters it is given, so pass a copy.
+  nav.createNavMesh(meshes, { ...NAV_PARAMS } as never);
 
   const result = new PhysicsRaycastResult();
   return {
