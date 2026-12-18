@@ -1,3 +1,4 @@
+import { AI_SKILLS } from '../../src/data/difficulty';
 import { expect, test, vi } from 'vitest';
 import { DEFAULT_RULES } from '../../src/data/rules';
 import { emptyIntent } from '../../src/core/types';
@@ -63,4 +64,13 @@ test('dispose frees the navmesh and the scene', async () => {
   expect(destroy).toHaveBeenCalledTimes(1);
   expect(m.world.scene.isDisposed).toBe(true);
   expect(m.combatants.every((c) => c.feet !== undefined)).toBe(true); // retired, still readable
+}, 120000);
+
+test("enemy squads use the chosen difficulty, the player's squad uses normal", async () => {
+  const m = await makeMatch({ seed: 1, player: 'blue-1', difficulty: 'easy' });
+  expect(m.skillOf('red-1')).toBe(AI_SKILLS.easy);
+  expect(m.skillOf('yellow-3')).toBe(AI_SKILLS.easy);
+  expect(m.skillOf('blue-2')).toBe(AI_SKILLS.normal);
+  expect(m.skillOf('blue-1')).toBeNull();
+  m.dispose();
 }, 120000);

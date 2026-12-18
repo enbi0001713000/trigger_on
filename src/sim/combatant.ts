@@ -40,6 +40,8 @@ export class Combatant {
   yaw = 0;
   pitch = 0;
   lastDamagedAt = -Infinity;
+  /** Who dealt the latest damage (shield blocks included). */
+  lastDamagedBy: string | null = null;
 
   private controller: PhysicsCharacterController | null;
   private vy = 0;
