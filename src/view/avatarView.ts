@@ -8,7 +8,9 @@ import { CreateBox } from '@babylonjs/core/Meshes/Builders/boxBuilder.js';
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial.js';
 import { Color3 } from '@babylonjs/core/Maths/math.color.js';
 import type { Material } from '@babylonjs/core/Materials/material.js';
-import type { LimbId, PartId, TeamId } from '../core/types';
+import { usableGear } from '../core/loadout';
+import type { Hand, LimbId, PartId, TeamId } from '../core/types';
+import { GEARS } from '../data/gears';
 import type { Combatant } from '../sim/combatant';
 import { TEAM_COLORS } from './palette';
 import { outline, toonMaterial } from './toon';
@@ -21,6 +23,23 @@ const VISOR = '#20232c';
 const LIMBS: LimbId[] = ['armL', 'armR', 'legL', 'legR'];
 /** Radians of limb swing per metre walked. */
 const STRIDE = 2.6;
+/** Seconds a blade swing takes to sweep across. */
+export const SWING_SEC = 0.25;
+const BLADE_LEN = 0.9;
+/** Pale blue-white; the glow layer haloes it in the same colour. */
+const BLADE_CORE = '#d6f0ff';
+/**
+ * Arm and wrist angles (radians) holding a drawn blade low at the side, and during a swing. Negative x is
+ * forward; z (mirrored for the left hand) turns outward, so the blade shows beside the body from behind.
+ */
+const HOLD_PITCH = -0.25;
+const HOLD_SPREAD = 0.3;
+const HOLD_WRIST = -0.35;
+const HOLD_WRIST_SPREAD = 0.3;
+const SWING_PITCH = -1.35;
+const SWING_WRIST = -0.2;
+const SWING_YAW = 1.2;
+const ARM_OF: Record<Hand, LimbId> = { right: 'armR', left: 'armL' };
 
 const shared = new WeakMap<Scene, Map<string, Material>>();
 function mat(scene: Scene, key: string, hex: string): Material {
@@ -28,6 +47,21 @@ function mat(scene: Scene, key: string, hex: string): Material {
   if (!byKey) shared.set(scene, (byKey = new Map()));
   let m = byKey.get(key);
   if (!m) byKey.set(key, (m = toonMaterial(scene, `avatar-${key}`, hex)));
+  return m;
+}
+
+/** The glowing blade material, one per scene: lit by nothing, picked up by the glow layer. */
+const bladeMats = new WeakMap<Scene, StandardMaterial>();
+function bladeMat(scene: Scene): StandardMaterial {
+  let m = bladeMats.get(scene);
+  if (!m) {
+    m = new StandardMaterial('avatar-blade', scene);
+    m.diffuseColor = Color3.Black();
+    m.specularColor = Color3.Black();
+    m.emissiveColor = Color3.FromHexString(BLADE_CORE);
+    m.disableLighting = true;
+    bladeMats.set(scene, m);
+  }
   return m;
 }
 
@@ -39,9 +73,12 @@ function darker(hex: string, k: number): string {
 export class AvatarView {
   readonly root: TransformNode;
   readonly parts: Record<PartId, Mesh>;
+  /** A blade of light per hand, shown while that hand's usable gear is the blade. */
+  readonly blades: Record<Hand, Mesh>;
+  readonly pivots: Record<LimbId, TransformNode>;
   pillar: Mesh | null = null;
 
-  private readonly pivots: Record<LimbId, TransformNode>;
+  private readonly wrists: Record<Hand, TransformNode>;
   private readonly meshes: Mesh[];
   private opacity = 1;
   private outAt: number | null = null;
@@ -97,7 +134,25 @@ export class AvatarView {
     this.pivots = pivots;
     head.parent = this.root;
     torso.parent = this.root;
-    this.meshes = [...Object.values(this.parts), visor];
+
+    // A wrist at each arm's end holds a straight blade of light, continuing the arm and tilted forward.
+    const blade = (hand: Hand): [TransformNode, Mesh] => {
+      const wrist = new TransformNode(`${c.id}-${hand}-wrist`, scene);
+      wrist.position.y = -0.64;
+      wrist.parent = pivots[ARM_OF[hand]];
+      const b = CreateBox(`${c.id}-${hand}-blade`, { width: 0.08, height: BLADE_LEN, depth: 0.02 }, scene);
+      b.position.y = -(0.05 + BLADE_LEN / 2);
+      b.material = bladeMat(scene);
+      b.isPickable = false;
+      b.parent = wrist;
+      b.setEnabled(false);
+      return [wrist, b];
+    };
+    const [wristR, bladeR] = blade('right');
+    const [wristL, bladeL] = blade('left');
+    this.wrists = { right: wristR, left: wristL };
+    this.blades = { right: bladeR, left: bladeL };
+    this.meshes = [...Object.values(this.parts), visor, bladeR, bladeL];
     for (const m of Object.values(this.parts)) outline(m, 0.02);
     this.update();
   }
@@ -122,6 +177,37 @@ export class AvatarView {
     this.pivots.legL.rotation.x = c.grounded ? -swing : -0.2;
     this.pivots.armR.rotation.x = c.grounded ? -swing * 0.6 : -0.5;
     this.pivots.armL.rotation.x = c.grounded ? swing * 0.6 : -0.5;
+    this.poseBlades();
+  }
+
+  /** A drawn blade is held forward; for SWING_SEC after a swing it sweeps across (right hand right to left). */
+  private poseBlades(): void {
+    const c = this.c;
+    const now = this.clock();
+    for (const hand of ['right', 'left'] as const) {
+      const drawn = usableGear(c.hands, hand, c.body, now) === 'blade';
+      const pivot = this.pivots[ARM_OF[hand]];
+      const wrist = this.wrists[hand];
+      this.blades[hand].setEnabled(drawn);
+      pivot.rotation.y = 0;
+      pivot.rotation.z = 0;
+      wrist.rotation.x = 0;
+      wrist.rotation.z = 0;
+      if (!drawn) continue;
+      const side = hand === 'right' ? 1 : -1;
+      const readyAt = c.hands[hand].readyAt;
+      const k = (now - (readyAt - GEARS.blade.cooldown)) / SWING_SEC;
+      if (readyAt > 0 && k >= 0 && k <= 1) {
+        pivot.rotation.x = SWING_PITCH;
+        pivot.rotation.y = side * SWING_YAW * (1 - 2 * k);
+        wrist.rotation.x = SWING_WRIST;
+      } else {
+        pivot.rotation.x = HOLD_PITCH;
+        pivot.rotation.z = side * HOLD_SPREAD;
+        wrist.rotation.x = HOLD_WRIST;
+        wrist.rotation.z = side * HOLD_WRIST_SPREAD;
+      }
+    }
   }
 
   /** 1 = solid with outlines; below 1 the figure turns see-through (a camera close behind); 0 hides it. */

@@ -3,6 +3,7 @@ import type { CellMaterial } from '@babylonjs/materials/cell/cellMaterial.js';
 import { AvatarView } from '../../src/view/avatarView';
 import { Combatant } from '../../src/sim/combatant';
 import { DEFAULT_RULES } from '../../src/data/rules';
+import { GEARS } from '../../src/data/gears';
 import { makeFlatWorld, TEST_MEMBER } from '../sim/helpers';
 
 async function setup() {
@@ -56,5 +57,47 @@ describe('AvatarView', () => {
     view.update();
     expect(view.pillar).toBeNull();
     expect(view.root.isDisposed()).toBe(true);
+  });
+
+  test('draws the blade in the hand that holds it', async () => {
+    const { view } = await setup();
+    view.update();
+    expect(view.blades.right.isEnabled()).toBe(true);
+    expect(view.blades.left.isEnabled()).toBe(false);
+  });
+
+  test('hides the blade while switching and with the arm lost', async () => {
+    const { c, view, setTime } = await setup();
+    c.hands.right.switchingUntil = 0.3;
+    setTime(0.1);
+    view.update();
+    expect(view.blades.right.isEnabled()).toBe(false);
+    setTime(0.4);
+    view.update();
+    expect(view.blades.right.isEnabled()).toBe(true);
+    c.body.limbs.armR.lost = true;
+    view.update();
+    expect(view.blades.right.isEnabled()).toBe(false);
+  });
+
+  test('a swing sweeps the arm across', async () => {
+    const { c, view, setTime } = await setup();
+    c.hands.right.readyAt = 1 + GEARS.blade.cooldown; // swung at t = 1
+    setTime(1.02);
+    view.update();
+    expect(view.pivots.armR.rotation.y).toBeGreaterThan(0);
+    setTime(1.22);
+    view.update();
+    expect(view.pivots.armR.rotation.y).toBeLessThan(0);
+    setTime(2);
+    view.update();
+    expect(view.pivots.armR.rotation.y).toBe(0);
+  });
+
+  test('blades fade with the figure', async () => {
+    const { view } = await setup();
+    view.update();
+    view.setOpacity(0.4);
+    expect(view.blades.right.visibility).toBeCloseTo(0.4);
   });
 });
