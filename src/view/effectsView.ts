@@ -1,0 +1,211 @@
+import type { Scene } from '@babylonjs/core/scene.js';
+import { Mesh } from '@babylonjs/core/Meshes/mesh.js';
+import { Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector.js';
+import { Color3 } from '@babylonjs/core/Maths/math.color.js';
+import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial.js';
+import { CreateSphere } from '@babylonjs/core/Meshes/Builders/sphereBuilder.js';
+import { CreateTube } from '@babylonjs/core/Meshes/Builders/tubeBuilder.js';
+import { CreateDisc } from '@babylonjs/core/Meshes/Builders/discBuilder.js';
+import { CreateCylinder } from '@babylonjs/core/Meshes/Builders/cylinderBuilder.js';
+import { forward, type TeamId, type Vec3 } from '../core/types';
+import type { GearId } from '../data/gears';
+import type { Flash } from '../sim/combat';
+import type { MatchSim } from '../sim/match';
+import { PAD_RADIUS } from '../sim/support';
+import { TEAM_COLORS } from './palette';
+
+/** Seconds a sniper line or blade arc stays drawn. */
+export const FLASH_SEC: Partial<Record<GearId, number>> = { sniperRifle: 0.15, blade: 0.12 };
+const SHOT_COLOR: Partial<Record<GearId, string>> = { straightShot: '#ffe066', homingShot: '#ff9a3c' };
+const BLADE_ARC_DEG = 50;
+/** A shot's streak: at most this long behind the ball, so it reads the same at any frame rate. */
+export const STREAK_MAX = 2.5;
+const UP = new Vector3(0, 1, 0);
+
+const toV = (p: Vec3) => new Vector3(p.x, p.y, p.z);
+
+interface ShotFx {
+  ball: Mesh;
+  streak: Mesh;
+  length: number;
+}
+
+/** Projectiles, sniper lines, blade arcs, shields and jump pads, mirrored from the sim each frame. */
+export class EffectsView {
+  private readonly shots = new Map<number, ShotFx>();
+  private readonly flashes = new Map<Flash, Mesh | null>();
+  private readonly shields = new Map<string, Mesh>();
+  private readonly pads = new Map<number, Mesh>();
+  private readonly mats = new Map<string, StandardMaterial>();
+
+  constructor(
+    private readonly scene: Scene,
+    private readonly sim: MatchSim,
+  ) {}
+
+  update(): void {
+    this.updateShots();
+    this.updateFlashes();
+    this.updateShields();
+    this.updatePads();
+  }
+
+  /** The drawn streak length of a live projectile (for tests). */
+  streakLength(id: number): number {
+    return this.shots.get(id)?.length ?? -1;
+  }
+
+  counts(): { projectiles: number; flashes: number; shields: number; pads: number } {
+    let flashes = 0;
+    for (const m of this.flashes.values()) if (m) flashes++;
+    return { projectiles: this.shots.size, flashes, shields: this.shields.size, pads: this.pads.size };
+  }
+
+  private glowMat(key: string, hex: string, alpha = 1): StandardMaterial {
+    let m = this.mats.get(key);
+    if (!m) {
+      m = new StandardMaterial(`fx-${key}`, this.scene);
+      const col = Color3.FromHexString(hex);
+      m.emissiveColor = col;
+      m.diffuseColor = col;
+      m.disableLighting = true;
+      m.alpha = alpha;
+      m.backFaceCulling = false;
+      this.mats.set(key, m);
+    }
+    return m;
+  }
+
+  private updateShots(): void {
+    const live = new Set<number>();
+    for (const p of this.sim.combat.projectiles) {
+      if (!p.alive) continue;
+      live.add(p.id);
+      let fx = this.shots.get(p.id);
+      if (!fx) {
+        const hex = SHOT_COLOR[p.gear] ?? '#ffe066';
+        const ball = CreateSphere(`shot-${p.id}`, { diameter: 0.2, segments: 6 }, this.scene);
+        ball.material = this.glowMat(`shot-${p.gear}`, hex);
+        ball.isPickable = false;
+        const streak = CreateCylinder(`streak-${p.id}`, { height: 1, diameter: 0.08, tessellation: 6 }, this.scene);
+        streak.material = this.glowMat(`streak-${p.gear}`, hex, 0.55);
+        streak.isPickable = false;
+        streak.rotationQuaternion = new Quaternion();
+        fx = { ball, streak, length: 0 };
+        this.shots.set(p.id, fx);
+      }
+      fx.ball.position.set(p.pos.x, p.pos.y, p.pos.z);
+      const speed = Math.hypot(p.vel.x, p.vel.y, p.vel.z);
+      fx.length = Math.min(p.travelled, STREAK_MAX);
+      if (speed > 0 && fx.length > 0.01) {
+        const dir = new Vector3(p.vel.x / speed, p.vel.y / speed, p.vel.z / speed);
+        Quaternion.FromUnitVectorsToRef(UP, dir, fx.streak.rotationQuaternion!);
+        fx.streak.position.set(p.pos.x - dir.x * fx.length * 0.5, p.pos.y - dir.y * fx.length * 0.5, p.pos.z - dir.z * fx.length * 0.5);
+        fx.streak.scaling.y = fx.length;
+        fx.streak.setEnabled(true);
+      } else {
+        fx.streak.setEnabled(false);
+      }
+    }
+    for (const [id, fx] of this.shots) {
+      if (live.has(id)) continue;
+      fx.streak.dispose();
+      fx.ball.dispose();
+      this.shots.delete(id);
+    }
+  }
+
+  private updateFlashes(): void {
+    const now = this.sim.time;
+    const current = new Set(this.sim.combat.flashes);
+    for (const f of current) {
+      if (this.flashes.has(f)) continue;
+      const life = FLASH_SEC[f.gear] ?? 0.12;
+      this.flashes.set(f, now - f.time < life ? this.makeFlash(f) : null);
+    }
+    for (const [f, mesh] of this.flashes) {
+      const life = FLASH_SEC[f.gear] ?? 0.12;
+      if (!current.has(f)) {
+        mesh?.dispose();
+        this.flashes.delete(f);
+      } else if (mesh && now - f.time >= life) {
+        mesh.dispose();
+        this.flashes.set(f, null);
+      } else if (mesh) {
+        mesh.visibility = 1 - (now - f.time) / life;
+      }
+    }
+  }
+
+  private makeFlash(f: Flash): Mesh {
+    let path: Vector3[];
+    let radius: number;
+    let mat: StandardMaterial;
+    if (f.gear === 'blade') {
+      const d = { x: f.to.x - f.from.x, y: f.to.y - f.from.y, z: f.to.z - f.from.z };
+      const len = Math.hypot(d.x, d.y, d.z) || 1;
+      const yaw = Math.atan2(d.x, d.z);
+      const pitch = Math.asin(Math.max(-1, Math.min(1, d.y / len)));
+      path = [];
+      for (let a = -BLADE_ARC_DEG; a <= BLADE_ARC_DEG; a += 10) {
+        const dir = forward(yaw + (a * Math.PI) / 180, pitch);
+        path.push(new Vector3(f.from.x + dir.x * len, f.from.y + dir.y * len, f.from.z + dir.z * len));
+      }
+      radius = 0.05;
+      mat = this.glowMat('blade', '#ffffff', 0.9);
+    } else {
+      path = [toV(f.from), toV(f.to)];
+      radius = 0.035;
+      mat = this.glowMat('sniper', '#e0f4ff', 0.9);
+    }
+    const tube = CreateTube('flash', { path, radius, tessellation: 6, cap: Mesh.CAP_ALL }, this.scene);
+    tube.material = mat;
+    tube.isPickable = false;
+    return tube;
+  }
+
+  private updateShields(): void {
+    const live = new Set<string>();
+    for (const b of this.sim.support.blockers(this.sim.combatants, this.sim.time)) {
+      const id = b.owner.id;
+      live.add(id);
+      let disc = this.shields.get(id);
+      if (!disc) {
+        disc = CreateDisc(`shield-${id}`, { radius: b.r, tessellation: 32, sideOrientation: Mesh.DOUBLESIDE }, this.scene);
+        disc.material = this.teamMat('shield', b.owner.team, 0.4);
+        disc.isPickable = false;
+        this.shields.set(id, disc);
+      }
+      disc.position.set(b.center.x, b.center.y, b.center.z);
+      disc.lookAt(new Vector3(b.center.x + b.normal.x, b.center.y + b.normal.y, b.center.z + b.normal.z));
+    }
+    for (const [id, disc] of this.shields) {
+      if (live.has(id)) continue;
+      disc.dispose();
+      this.shields.delete(id);
+    }
+  }
+
+  private updatePads(): void {
+    const live = new Set<number>();
+    for (const pad of this.sim.support.pads) {
+      live.add(pad.id);
+      if (this.pads.has(pad.id)) continue;
+      const m = CreateCylinder(`pad-${pad.id}`, { diameter: PAD_RADIUS * 2, height: 0.12, tessellation: 24 }, this.scene);
+      m.position.set(pad.pos.x, pad.pos.y + 0.08, pad.pos.z);
+      m.material = this.teamMat('pad', pad.team, 0.8);
+      m.isPickable = false;
+      this.pads.set(pad.id, m);
+    }
+    for (const [id, m] of this.pads) {
+      if (live.has(id)) continue;
+      m.dispose();
+      this.pads.delete(id);
+    }
+  }
+
+  private teamMat(kind: string, team: TeamId, alpha: number): StandardMaterial {
+    const hex = Color3.Lerp(Color3.FromHexString(TEAM_COLORS[team]), Color3.White(), 0.25).toHexString();
+    return this.glowMat(`${kind}-${team}`, hex, alpha);
+  }
+}

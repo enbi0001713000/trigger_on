@@ -1,0 +1,44 @@
+import { cycleSwitch, requestSwitch } from '../core/loadout';
+import type { Hand } from '../core/types';
+import { GEARS } from '../data/gears';
+import type { MatchRules } from '../data/rules';
+import type { CombatSystem } from './combat';
+import type { Combatant } from './combatant';
+import type { SupportSystem } from './support';
+
+const HANDS: Hand[] = ['right', 'left'];
+
+/**
+ * Turns each combatant's intent into gear actions: slot switches, then press/hold of each hand.
+ * Support gear is handled for everyone before any attack, so a shield raised this tick blocks this tick's shots.
+ */
+export class GearInput {
+  private readonly prevHeld = new Map<string, boolean>();
+
+  constructor(
+    private readonly rules: MatchRules,
+    private readonly combat: CombatSystem,
+    private readonly support: SupportSystem,
+  ) {}
+
+  process(all: Combatant[], now: number): void {
+    const uses: { c: Combatant; hand: Hand; pressed: boolean; held: boolean; isSupport: boolean }[] = [];
+    for (const c of all) {
+      if (c.isOut) continue;
+      for (const hand of HANDS) {
+        const sw = hand === 'right' ? c.intent.switchRight : c.intent.switchLeft;
+        if (sw === -1) cycleSwitch(c.hands, hand, now, this.rules);
+        else if (sw !== null) requestSwitch(c.hands, hand, sw, now, this.rules);
+        const held = hand === 'right' ? c.intent.useRight : c.intent.useLeft;
+        const key = `${c.id}:${hand}`;
+        const pressed = held && !this.prevHeld.get(key);
+        this.prevHeld.set(key, held);
+        const slot = c.hands[hand];
+        const gear = slot.slots[slot.active];
+        uses.push({ c, hand, pressed, held, isSupport: gear !== null && GEARS[gear].kind === 'support' });
+      }
+    }
+    for (const u of uses) if (u.isSupport) this.support.handleUse(u.c, u.hand, u.pressed, u.held, now);
+    for (const u of uses) if (!u.isSupport) this.combat.handleUse(u.c, u.hand, u.pressed, u.held, now, all);
+  }
+}

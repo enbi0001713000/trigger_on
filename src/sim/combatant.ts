@@ -1,0 +1,173 @@
+import { Vector3 } from '@babylonjs/core/Maths/math.vector.js';
+import { CharacterSupportedState, PhysicsCharacterController } from '@babylonjs/core/Physics/v2/characterController.js';
+import { createBody, moveMultipliers, type BodyState } from '../core/body';
+import { createHands, type HandsState, type Loadout } from '../core/loadout';
+import { emptyIntent, forward, right, type Intent, type Order, type TeamId, type Vec3 } from '../core/types';
+import type { MatchRules } from '../data/rules';
+import { GRAVITY_Y, LAYER_CHARACTER, LAYER_STATIC, type World } from './world';
+
+export interface MemberDef {
+  id: string;
+  name: string;
+  team: TeamId;
+  maxGauge: number;
+  loadout: Loadout;
+}
+
+export const MOVE = {
+  run: 7,
+  dash: 11,
+  jumpSpeed: 15.5,
+  /** In the air, horizontal velocity eases toward the input at this fraction of ground responsiveness. */
+  airControl: 0.6,
+  capsuleHeight: 1.75,
+  capsuleRadius: 0.35,
+  fallResetY: -20,
+};
+
+/** Rate (1/s) at which air control eases horizontal velocity toward the input, before the airControl factor. */
+const AIR_EASE = 8;
+const DOWN = new Vector3(0, -1, 0);
+const GRAVITY = new Vector3(0, GRAVITY_Y, 0);
+
+export class Combatant {
+  readonly id: string;
+  readonly team: TeamId;
+  body: BodyState;
+  hands: HandsState;
+  intent: Intent = emptyIntent();
+  order: Order = { kind: 'free' };
+  yaw = 0;
+  pitch = 0;
+  lastDamagedAt = -Infinity;
+
+  private controller: PhysicsCharacterController | null;
+  private vy = 0;
+  /** True from a jump or launch until the vertical velocity turns downward, so the ground check cannot cancel it. */
+  private rising = false;
+  private onGround = false;
+  private readonly velocity = new Vector3();
+
+  constructor(
+    private readonly world: World,
+    readonly member: MemberDef,
+    spawnFeet: Vec3,
+    private readonly rules: MatchRules,
+  ) {
+    this.id = member.id;
+    this.team = member.team;
+    this.body = createBody(member.maxGauge, rules);
+    this.hands = createHands(member.loadout);
+    this.controller = new PhysicsCharacterController(
+      new Vector3(spawnFeet.x, spawnFeet.y + MOVE.capsuleHeight / 2, spawnFeet.z),
+      { capsuleHeight: MOVE.capsuleHeight, capsuleRadius: MOVE.capsuleRadius },
+      world.scene,
+    );
+    this.controller.shape.filterMembershipMask = LAYER_CHARACTER;
+    this.controller.shape.filterCollideMask = LAYER_STATIC;
+    this.lastFeet = { ...spawnFeet };
+  }
+
+  /** Where the feet were when the controller was retired. */
+  private lastFeet: Vec3;
+
+  get feet(): Vec3 {
+    if (!this.controller) return { ...this.lastFeet };
+    const p = this.controller.getPosition();
+    return { x: p.x, y: p.y - MOVE.capsuleHeight / 2, z: p.z };
+  }
+
+  get eye(): Vec3 {
+    const f = this.feet;
+    return { x: f.x, y: f.y + 1.6, z: f.z };
+  }
+
+  get chest(): Vec3 {
+    const f = this.feet;
+    return { x: f.x, y: f.y + 1.3, z: f.z };
+  }
+
+  /** Standing on something as of the last step (false while rising from a jump or launch). */
+  get grounded(): boolean {
+    return this.onGround && !this.rising;
+  }
+
+  get isOut(): boolean {
+    return this.body.out;
+  }
+
+  step(dt: number): void {
+    if (this.isOut || !this.controller) return;
+    const cc = this.controller;
+    this.yaw = this.intent.yaw;
+    this.pitch = this.intent.pitch;
+
+    const mult = moveMultipliers(this.body, this.rules);
+    let mx = this.intent.moveX;
+    let mz = this.intent.moveZ;
+    const len = Math.hypot(mx, mz);
+    if (len > 1) {
+      mx /= len;
+      mz /= len;
+    }
+    const speed = (this.intent.dash ? MOVE.dash : MOVE.run) * mult.speed;
+    const r = right(this.yaw);
+    const f = forward(this.yaw);
+    const wantX = (r.x * mx + f.x * mz) * speed;
+    const wantZ = (r.z * mx + f.z * mz) * speed;
+
+    if (this.rising && this.vy <= 0) this.rising = false;
+    const support = cc.checkSupport(dt, DOWN);
+    const grounded = !this.rising && support.supportedState === CharacterSupportedState.SUPPORTED;
+    this.onGround = grounded;
+    const current = cc.getVelocity();
+    let vx: number;
+    let vz: number;
+    if (grounded) {
+      vx = wantX;
+      vz = wantZ;
+      this.vy = 0;
+      if (this.intent.jump && mult.jump > 0) {
+        this.vy = MOVE.jumpSpeed * mult.jump;
+        this.rising = true;
+      }
+    } else {
+      const k = 1 - Math.exp(-AIR_EASE * MOVE.airControl * dt);
+      vx = current.x + (wantX - current.x) * k;
+      vz = current.z + (wantZ - current.z) * k;
+      this.vy += GRAVITY_Y * dt;
+    }
+    this.velocity.set(vx, this.vy, vz);
+    cc.setVelocity(this.velocity);
+    cc.integrate(dt, support, GRAVITY);
+    // A ceiling or landing stops vertical motion.
+    const after = cc.getVelocity();
+    if (Math.abs(after.y) < Math.abs(this.vy) - 1e-3) this.vy = after.y;
+
+    const feet = this.feet;
+    if (feet.y < MOVE.fallResetY) this.teleport(this.world.closestWalkable({ x: feet.x, y: 0, z: feet.z }));
+  }
+
+  teleport(feet: Vec3): void {
+    this.lastFeet = { ...feet };
+    if (!this.controller) return;
+    this.controller.setPosition(new Vector3(feet.x, feet.y + MOVE.capsuleHeight / 2, feet.z));
+    this.controller.setVelocity(Vector3.Zero());
+    this.vy = 0;
+    this.rising = false;
+  }
+
+  /** An upward kick (jump pad). */
+  launch(vy: number): void {
+    this.vy = vy;
+    this.rising = true;
+  }
+
+  /** On going out: remove the controller so the body no longer takes part in the world. */
+  retire(): void {
+    if (!this.controller) return;
+    this.lastFeet = this.feet;
+    this.controller.dispose();
+    this.controller = null;
+  }
+}

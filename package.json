@@ -1,0 +1,42 @@
+{
+  "name": "trigger-on",
+  "version": "0.1.0",
+  "description": "部隊ランク戦 3Dアクション（M1）",
+  "directories": {
+    "doc": "docs"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --exclude tests/sim/fullMatch.test.ts",
+    "test:slow": "vitest run tests/sim/fullMatch.test.ts",
+    "e2e": "playwright test --trace off"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/enbi0001713000/trigger_on.git"
+  },
+  "bugs": {
+    "url": "https://github.com/enbi0001713000/trigger_on/issues"
+  },
+  "homepage": "https://github.com/enbi0001713000/trigger_on#readme",
+  "dependencies": {
+    "@babylonjs/addons": "9.40.0",
+    "@babylonjs/core": "9.40.0",
+    "@babylonjs/havok": "1.3.14",
+    "@babylonjs/materials": "9.40.0",
+    "@recast-navigation/core": "0.43.0",
+    "@recast-navigation/generators": "0.43.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0",
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
+  },
+  "private": true,
+  "type": "module"
+}

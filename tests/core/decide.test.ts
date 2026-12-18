@@ -1,0 +1,64 @@
+import { expect, test } from 'vitest';
+import { chooseGear, decide, type DecisionInput } from '../../src/sim/ai/decide';
+import type { Loadout } from '../../src/core/loadout';
+import type { Order } from '../../src/core/types';
+
+const base: DecisionInput = {
+  gaugeRatio: 1,
+  visibleEnemies: [],
+  order: { kind: 'free' },
+  focusLastKnown: null,
+  regrouped: true,
+  teammatesAlive: 2,
+  noise: null,
+};
+
+test('engages nearest visible enemy', () => {
+  expect(decide({ ...base, visibleEnemies: [{ id: 'a', dist: 40 }, { id: 'b', dist: 12 }] })).toEqual({ mode: 'engage', targetId: 'b' });
+});
+
+test('retreats when low on gauge under threat', () => {
+  expect(decide({ ...base, gaugeRatio: 0.2, visibleEnemies: [{ id: 'a', dist: 20 }] }).mode).toBe('retreat');
+});
+
+test('move order holds unless an enemy is within 30m', () => {
+  const o: Order = { kind: 'move', point: { x: 1, y: 0, z: 1 } };
+  expect(decide({ ...base, order: o, visibleEnemies: [{ id: 'a', dist: 50 }] }).mode).toBe('holdPoint');
+  expect(decide({ ...base, order: o, visibleEnemies: [{ id: 'a', dist: 20 }] })).toEqual({ mode: 'engage', targetId: 'a' });
+});
+
+test('focus order chases the target even if others are closer', () => {
+  expect(
+    decide({ ...base, order: { kind: 'focus', targetId: 'x' }, visibleEnemies: [{ id: 'a', dist: 5 }, { id: 'x', dist: 50 }] }),
+  ).toEqual({ mode: 'engage', targetId: 'x' });
+  expect(decide({ ...base, order: { kind: 'focus', targetId: 'x' } }).mode).toBe('seekTarget');
+});
+
+test('regroups first when not yet regrouped', () => {
+  expect(decide({ ...base, regrouped: false }).mode).toBe('regroup');
+  expect(decide({ ...base, regrouped: false, teammatesAlive: 0 }).mode).toBe('patrol');
+});
+
+test('investigates recent noise, else patrols', () => {
+  expect(decide({ ...base, noise: { pos: { x: 0, y: 0, z: 0 }, age: 3 } }).mode).toBe('investigate');
+  expect(decide({ ...base, noise: { pos: { x: 0, y: 0, z: 0 }, age: 11 } }).mode).toBe('patrol');
+});
+
+test('chooseGear picks by distance', () => {
+  const L: Loadout = { right: ['blade', 'straightShot', null, null], left: ['shield', null, null, null] };
+  const ok = { right: true, left: true };
+  expect(chooseGear(L, ok, 2)).toEqual({ hand: 'right', slot: 0 });
+  expect(chooseGear(L, ok, 30)).toEqual({ hand: 'right', slot: 1 });
+  expect(chooseGear(L, ok, 120)).toBe(null);
+});
+
+test('chooseGear skips lost arms and two-handed gear without both arms', () => {
+  const L: Loadout = { right: ['sniperRifle', null, null, null], left: ['straightShot', null, null, null] };
+  expect(chooseGear(L, { right: true, left: false }, 60)).toBe(null);
+  expect(chooseGear(L, { right: false, left: true }, 60)).toEqual({ hand: 'left', slot: 0 });
+});
+
+test('low gauge without recent damage keeps fighting', () => {
+  expect(decide({ ...base, gaugeRatio: 0.2, underFire: false, visibleEnemies: [{ id: 'a', dist: 20 }] })).toEqual({ mode: 'engage', targetId: 'a' });
+  expect(decide({ ...base, gaugeRatio: 0.2, underFire: true, visibleEnemies: [{ id: 'a', dist: 20 }] }).mode).toBe('retreat');
+});
