@@ -231,6 +231,7 @@ export class AvatarView {
     if (this.outAt === null) {
       this.outAt = now;
       for (const m of Object.values(this.parts)) m.setEnabled(false);
+      for (const b of Object.values(this.blades)) b.setEnabled(false);
       this.pillar = this.makePillar(this.c.team);
     }
     const age = now - this.outAt;

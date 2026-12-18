@@ -94,6 +94,17 @@ describe('AvatarView', () => {
     expect(view.pivots.armR.rotation.y).toBe(0);
   });
 
+  test('on out: a drawn blade goes with the figure, not left in the pillar', async () => {
+    const { c, view, setTime } = await setup();
+    view.update();
+    expect(view.blades.right.isEnabled()).toBe(true);
+    setTime(10);
+    c.body.out = true;
+    view.update();
+    expect(view.pillar?.isEnabled()).toBe(true);
+    expect(view.blades.right.isEnabled()).toBe(false);
+  });
+
   test('blades fade with the figure', async () => {
     const { view } = await setup();
     view.update();
