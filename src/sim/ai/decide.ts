@@ -3,8 +3,11 @@ import type { Loadout } from '../../core/loadout';
 import type { Hand, Order, Vec3 } from '../../core/types';
 import { GEARS, type GearId } from '../../data/gears';
 
-/** 'watch': held back by the cap on enemies engaging the player; faces the player without firing (set by Brain). */
-export type Mode = 'engage' | 'retreat' | 'regroup' | 'holdPoint' | 'seekTarget' | 'investigate' | 'patrol' | 'watch';
+/**
+ * 'watch': held back by the cap on enemies engaging the player; faces the player without firing (set by Brain).
+ * 'lob': arc shots at where a hidden enemy was last seen (set by Brain).
+ */
+export type Mode = 'engage' | 'retreat' | 'regroup' | 'holdPoint' | 'seekTarget' | 'investigate' | 'patrol' | 'watch' | 'lob';
 
 export interface DecisionInput {
   gaugeRatio: number;

@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import { AI_SKILLS } from '../../src/data/difficulty';
 import type { GearId } from '../../src/data/gears';
-import { cityDuelAI, cityTeam, crowdAroundPlayer, dist2D } from './helpers';
+import { aiVsDummy, cityDuelAI, cityTeam, crowdAroundPlayer, dist2D } from './helpers';
 
 test('move order: reaches within 3m of the point in 20s', async () => {
   const t = await cityTeam(1);
@@ -161,4 +161,27 @@ test('AI with a dagger throws at 15 m, holding at least 0.3 s', async () => {
   }
   expect(longest).toBeGreaterThanOrEqual(0.3);
   expect(t.enemy.body.gauge).toBeLessThan(t.enemy.body.maxGauge);
+}, 120000);
+
+test('AI lobs arc shots at an enemy it saw step behind a wall, and stops after 3 s', async () => {
+  const t = await aiVsDummy({ loadout: L(['arcShot', 'straightShot']), enemyAt: { x: 14, y: 0, z: 30 }, wallAtZ: 20 });
+  t.run(1.5); // spotted in the open
+  expect(t.brain.mode).toBe('engage');
+  t.enemy.teleport({ x: 0, y: 0, z: 30 }); // behind the wall
+  t.run(1);
+  expect(t.brain.mode).toBe('lob');
+  const before = t.me.body.gauge;
+  t.run(1);
+  expect(t.me.body.gauge).toBeLessThan(before); // it fires
+  expect(t.combat.projectiles.some((p) => p.gear === 'arcShot') || t.enemy.body.gauge < t.enemy.body.maxGauge).toBe(true);
+  t.run(1.5);
+  expect(t.brain.mode).not.toBe('lob');
+}, 120000);
+
+test('AI never lobs at an enemy in plain sight', async () => {
+  const t = await aiVsDummy({ loadout: L(['arcShot', 'straightShot']), enemyAt: { x: 0, y: 0, z: 30 } });
+  for (let i = 0; i < 20; i++) {
+    t.run(0.2);
+    expect(t.brain.mode).not.toBe('lob');
+  }
 }, 120000);

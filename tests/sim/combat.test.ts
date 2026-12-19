@@ -147,3 +147,25 @@ test('damage and shield blocks record the attacker', async () => {
   expect(blocked.B.body.gauge).toBeLessThan(blocked.B.body.maxGauge);
   expect(blocked.B.lastDamagedBy).toBe(blocked.A.id);
 });
+
+test('an arc shot lobbed over a 6 m wall hits a target behind it', async () => {
+  const { launchPitch } = await import('../../src/core/ballistics');
+  const { GEARS } = await import('../../src/data/gears');
+  const t = await duel({ dist: 30, A: ['arcShot'], wallAtZ: 20 });
+  t.run(0.1);
+  const pitch = launchPitch(t.A.eye, t.B.chest, GEARS.arcShot.projectileSpeed, GEARS.arcShot.gravity, true)!;
+  expect(pitch).not.toBeNull();
+  t.A.intent.yaw = 0;
+  t.A.intent.pitch = pitch;
+  t.press('right');
+  t.run(4);
+  expect(t.B.body.gauge).toBeLessThan(t.B.body.maxGauge);
+}, 120000);
+
+test('a straight shot at the same target is stopped by the wall', async () => {
+  const t = await duel({ dist: 30, A: ['straightShot'], wallAtZ: 20 });
+  t.aimAt(t.B, 1.3);
+  t.press('right');
+  t.run(1);
+  expect(t.B.body.gauge).toBe(t.B.body.maxGauge);
+}, 120000);

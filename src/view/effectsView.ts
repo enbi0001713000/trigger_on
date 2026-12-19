@@ -7,8 +7,12 @@ import { CreateSphere } from '@babylonjs/core/Meshes/Builders/sphereBuilder.js';
 import { CreateTube } from '@babylonjs/core/Meshes/Builders/tubeBuilder.js';
 import { CreateDisc } from '@babylonjs/core/Meshes/Builders/discBuilder.js';
 import { CreateCylinder } from '@babylonjs/core/Meshes/Builders/cylinderBuilder.js';
+import { CreateTorus } from '@babylonjs/core/Meshes/Builders/torusBuilder.js';
 import { forward, type TeamId, type Vec3 } from '../core/types';
-import type { GearId } from '../data/gears';
+import { ballisticPoints } from '../core/ballistics';
+import { usableGear } from '../core/loadout';
+import { GEARS, type GearId } from '../data/gears';
+import type { Combatant } from '../sim/combatant';
 import type { Flash } from '../sim/combat';
 import type { MatchSim } from '../sim/match';
 import { PAD_RADIUS } from '../sim/support';
@@ -43,6 +47,9 @@ export class EffectsView {
   private readonly shields = new Map<string, Mesh>();
   private readonly pads = new Map<number, Mesh>();
   private readonly mats = new Map<string, StandardMaterial>();
+  private aimLine: Mesh | null = null;
+  private aimRing: Mesh | null = null;
+  private landing: Vec3 | null = null;
 
   constructor(
     private readonly scene: Scene,
@@ -54,6 +61,54 @@ export class EffectsView {
     this.updateFlashes();
     this.updateShields();
     this.updatePads();
+  }
+
+  /**
+   * The arc shot's flight path from `c`'s eye as a thin line, and a ring where it meets the world. Drawn only while
+   * `c` can fire an arc shot from either hand; pass null to hide it.
+   */
+  updateAim(c: Combatant | null): void {
+    const now = this.sim.time;
+    const armed = c && (usableGear(c.hands, 'right', c.body, now) === 'arcShot' || usableGear(c.hands, 'left', c.body, now) === 'arcShot');
+    if (!c || !armed) {
+      this.landing = null;
+      this.aimLine?.setEnabled(false);
+      this.aimRing?.setEnabled(false);
+      return;
+    }
+    const def = GEARS.arcShot;
+    const pts = ballisticPoints(c.eye, forward(c.yaw, c.pitch), def.projectileSpeed, def.gravity, def.range);
+    const path: Vec3[] = [pts[0]];
+    this.landing = null;
+    for (let i = 1; i < pts.length; i++) {
+      const hit = this.sim.world.raycast(pts[i - 1], pts[i]);
+      if (hit.hit) {
+        path.push(hit.point);
+        this.landing = hit.point;
+        break;
+      }
+      path.push(pts[i]);
+    }
+    this.aimLine?.dispose();
+    this.aimLine = CreateTube('arc-aim', { path: path.map(toV), radius: 0.025, tessellation: 4 }, this.scene);
+    this.aimLine.material = this.glowMat('arc-aim', SHOT_COLOR.arcShot!, 0.5);
+    this.aimLine.isPickable = false;
+    if (!this.aimRing) {
+      this.aimRing = CreateTorus('arc-ring', { diameter: 1.2, thickness: 0.06, tessellation: 24 }, this.scene);
+      this.aimRing.material = this.glowMat('arc-aim', SHOT_COLOR.arcShot!, 0.5);
+      this.aimRing.isPickable = false;
+    }
+    if (this.landing) {
+      this.aimRing.position.set(this.landing.x, this.landing.y + 0.05, this.landing.z);
+      this.aimRing.setEnabled(true);
+    } else {
+      this.aimRing.setEnabled(false);
+    }
+  }
+
+  /** Where the drawn arc aim line meets the world, or null when none is drawn (for tests). */
+  aimLanding(): Vec3 | null {
+    return this.landing;
   }
 
   /** The drawn streak length of a live projectile (for tests). */

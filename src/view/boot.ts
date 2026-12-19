@@ -146,6 +146,7 @@ export async function startMatch(canvas: HTMLCanvasElement, opts: MatchOptions):
       effects.update();
       let target = player;
       const spectating = player.isOut;
+      effects.updateAim(spectating || paused ? null : player);
       if (spectating) {
         if (!watched || watched.isOut) watched = nextSpectateTarget(sim.combatants, player, watched);
         target = watched ?? player;

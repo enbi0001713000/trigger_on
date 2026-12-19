@@ -7,6 +7,7 @@ import type { Combatant } from '../combatant';
 import type { ShotEvent } from '../combat';
 import type { World } from '../world';
 import { chooseGear, chooseSplit, decide, type Mode } from './decide';
+import { launchPitch } from '../../core/ballistics';
 import { canSee, type AiSkill } from './perception';
 
 export interface BrainContext {
@@ -37,6 +38,13 @@ const DASH_BEYOND = 30;
 const SHIELD_RECENT_SEC = 1.5;
 const SHIELD_GAUGE_RATIO = 0.6;
 const BLADE_SWING_DIST = 2.5;
+/** Lob at an enemy seen this recently, this far away, for at most this long per sighting. */
+const LOB_MEMORY_SEC = 10;
+const LOB_MIN = 10;
+const LOB_MAX = 60;
+const LOB_SEC = 3;
+/** Beyond this the high arc flies more than the arc shot's 70 m of path; use the low one. */
+const LOB_HIGH_MAX = 36;
 /** A lancer stops this far from its target and thrusts. */
 const LANCE_STANDOFF = 3;
 const PATROL_RADIUS = 60;
@@ -106,6 +114,12 @@ export class Brain {
   private fireToggle = false;
   /** A press being held on purpose (dagger throw): released at `until`. */
   private holding: { hand: Hand; until: number } | null = null;
+  /** When each enemy was last in sight. */
+  private readonly lastSeenAt = new Map<string, number>();
+  /** The current lob: at whom, since when, and for which sighting (its lastSeenAt). */
+  private lob: { id: string; since: number; seenAt: number } | null = null;
+  /** Sightings already lobbed at for the full time, by enemy id. */
+  private readonly lobbedFor = new Map<string, number>();
   private patrolPoint: Vec3 | null = null;
   private retreatPoint: Vec3 | null = null;
 
@@ -159,6 +173,7 @@ export class Brain {
       nowVisible.add(e.id);
       seen.push({ id: e.id, dist: d3(me.feet, e.feet) });
       this.lastSeen.set(e.id, e.feet);
+      this.lastSeenAt.set(e.id, now);
       if (!this.visible.has(e.id)) this.firstSeen.set(e.id, now);
     }
     this.visible = nowVisible;
@@ -196,6 +211,7 @@ export class Brain {
       this.mode = 'watch';
       this.targetId = pid;
     }
+    this.considerLob(now, all);
     if (this.mode === 'retreat' && (prevMode !== 'retreat' || !this.retreatPoint)) this.retreatPoint = this.pickRetreat();
     if (this.mode !== 'retreat') this.retreatPoint = null;
 
@@ -247,6 +263,9 @@ export class Brain {
         break;
       case 'patrol':
         this.patrol(now);
+        break;
+      case 'lob':
+        this.lobAt(now);
         break;
       case 'watch': {
         const target = this.targetId ? this.ctx.all().find((c) => c.id === this.targetId) : undefined;
@@ -346,6 +365,78 @@ export class Brain {
         else it.useLeft = true;
       }
     }
+  }
+
+  /**
+   * With nobody in sight, lob arc shots at an enemy seen in the last LOB_MEMORY_SEC seconds, 10–60 m away, for up
+   * to LOB_SEC per sighting. Never at an enemy in sight: those are engaged.
+   */
+  private considerLob(now: number, all: Combatant[]): void {
+    if (this.mode !== 'patrol' && this.mode !== 'investigate' && this.mode !== 'seekTarget') {
+      this.lob = null;
+      return;
+    }
+    const me = this.self;
+    if (!this.arcSlot() || GEARS.arcShot.cost >= me.body.gauge) {
+      this.lob = null;
+      return;
+    }
+    let best: { id: string; seenAt: number } | null = null;
+    for (const [id, seenAt] of this.lastSeenAt) {
+      if (now - seenAt > LOB_MEMORY_SEC || this.lobbedFor.get(id) === seenAt) continue;
+      const e = all.find((c) => c.id === id);
+      const at = this.lastSeen.get(id);
+      if (!e || e.isOut || !at) continue;
+      const d = d3(me.feet, at);
+      if (d < LOB_MIN || d > LOB_MAX) continue;
+      if (!best || seenAt > best.seenAt) best = { id, seenAt };
+    }
+    if (!best) {
+      this.lob = null;
+      return;
+    }
+    if (!this.lob || this.lob.id !== best.id || this.lob.seenAt !== best.seenAt) this.lob = { ...best, since: now };
+    if (now - this.lob.since >= LOB_SEC) {
+      this.lobbedFor.set(best.id, best.seenAt);
+      this.lob = null;
+      return;
+    }
+    this.mode = 'lob';
+    this.targetId = best.id;
+  }
+
+  private arcSlot(): { hand: Hand; slot: number } | null {
+    for (const hand of ['right', 'left'] as const) {
+      const slot = this.self.hands[hand].slots.indexOf('arcShot');
+      if (slot >= 0 && armUsable(this.self.body, hand)) return { hand, slot };
+    }
+    return null;
+  }
+
+  /** Stands and lobs at the last-seen spot: the high arc when it can get there, else the low one. */
+  private lobAt(now: number): void {
+    const me = this.self;
+    const it = me.intent;
+    const pick = this.arcSlot();
+    const at = this.targetId ? this.lastSeen.get(this.targetId) : undefined;
+    if (!pick || !at) return;
+    if (me.hands[pick.hand].active !== pick.slot) {
+      if (pick.hand === 'right') it.switchRight = pick.slot;
+      else it.switchLeft = pick.slot;
+    }
+    const def = GEARS.arcShot;
+    const eye = me.eye;
+    const point = { x: at.x, y: at.y + 1.3, z: at.z };
+    const high = d2(eye, point) <= LOB_HIGH_MAX;
+    const pitch = launchPitch(eye, point, def.projectileSpeed, def.gravity, high) ?? launchPitch(eye, point, def.projectileSpeed, def.gravity, false);
+    if (pitch === null) return;
+    it.yaw = yawTo(eye, point) + this.aimErr.yaw;
+    it.pitch = pitch + this.aimErr.pitch;
+    it.split = 4;
+    const ready = usableGear(me.hands, pick.hand, me.body, now) === 'arcShot' && def.cost < me.body.gauge;
+    this.fireToggle = ready ? !this.fireToggle : false;
+    if (pick.hand === 'right') it.useRight = this.fireToggle;
+    else it.useLeft = this.fireToggle;
   }
 
   /** Holds fire where shots mostly miss, to save gauge (it is both health and ammunition). */

@@ -119,7 +119,7 @@ export const GEARS: Record<GearId, GearDef> = {
   },
   arcShot: {
     ...BASE, id: 'arcShot', kind: 'shooter', name: '曲射弾',
-    cost: 6, cooldown: 0.9, damage: 28, range: 70, projectileSpeed: 35, gravity: 20, spreadDeg: 1.0,
+    cost: 6, cooldown: 0.9, damage: 28, range: 70, projectileSpeed: 35, gravity: 20, spreadDeg: 0.3,
   },
   blastShot: {
     ...BASE, id: 'blastShot', kind: 'shooter', name: '炸裂弾',

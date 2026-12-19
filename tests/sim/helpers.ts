@@ -63,6 +63,45 @@ export async function makeFlatWorld(): Promise<World> {
   });
 }
 
+/**
+ * One AI (blue-1, at the origin facing +z) against a passive enemy (red-1) on flat ground, optionally with a
+ * wall across x in -10..10 at z = wallAtZ (6 m tall, 0.5 m thick).
+ */
+export async function aiVsDummy(opts: {
+  loadout: Loadout;
+  enemyAt: Vec3;
+  wallAtZ?: number;
+  skill?: AiSkill;
+  enemyLoadout?: Loadout;
+}) {
+  const scene = newScene();
+  const deps = await loadNodeDeps();
+  const world = await createWorld(scene, deps, (s) => {
+    const ground = MeshBuilder.CreateBox('ground', { width: 200, depth: 200, height: 1 }, s);
+    ground.position.y = -0.5;
+    const meshes = [ground];
+    if (opts.wallAtZ !== undefined) {
+      const wall = MeshBuilder.CreateBox('wall', { width: 20, depth: 0.5, height: 6 }, s);
+      wall.position.set(0, 3, opts.wallAtZ);
+      meshes.push(wall);
+    }
+    return { meshes, halfSize: 100 };
+  });
+  const me = new Combatant(world, { ...TEST_MEMBER, loadout: opts.loadout }, { x: 0, y: 0, z: 0 }, DEFAULT_RULES);
+  const enemy = new Combatant(
+    world,
+    { ...TEST_MEMBER, id: 'red-1', name: '赤-1', team: 'red', loadout: opts.enemyLoadout ?? { right: [null, null, null, null], left: [null, null, null, null] } },
+    opts.enemyAt,
+    DEFAULT_RULES,
+  );
+  me.intent.yaw = 0;
+  enemy.intent.yaw = Math.PI;
+  const all = [me, enemy];
+  const brain = brainFor(world, me, all, () => null, 5, opts.skill ?? AI_SKILLS.hard);
+  const loop = aiLoop(world, all, [brain]);
+  return { world, me, enemy, brain, run: loop.run, combat: loop.combat, support: loop.support };
+}
+
 export const TEST_MEMBER: MemberDef = {
   id: 'blue-1',
   name: '青-1',

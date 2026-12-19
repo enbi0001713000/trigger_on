@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { EffectsView } from '../../src/view/effectsView';
-import { makeMatch } from '../sim/helpers';
+import { makeMatch, makeTraining } from '../sim/helpers';
 
 describe('EffectsView', () => {
   test('draws projectiles, flashes, shields and pads, and drops them when they end', async () => {
@@ -26,5 +26,27 @@ describe('EffectsView', () => {
     sim.time += 0.2; // past the flash's 0.15s
     fx.update();
     expect(fx.counts()).toEqual({ projectiles: 0, flashes: 0, shields: 0, pads: 0 });
+  });
+});
+
+describe('arc aim line', () => {
+  test('shows only while the player holds a usable arc shot, and lands where the path meets the world', async () => {
+    const sim = await makeTraining({ right: ['arcShot', 'straightShot'], left: ['shield'] });
+    const fx = new EffectsView(sim.world.scene, sim);
+    const me = sim.player()!;
+    me.pitch = 0.3;
+    fx.updateAim(me);
+    expect(fx.aimLanding()).not.toBeNull();
+    const land = fx.aimLanding()!;
+    expect(land.y).toBeLessThan(1); // the open ground east of the start
+    expect(land.x).toBeGreaterThan(me.feet.x + 10);
+
+    me.hands.right.active = 1; // straight shot drawn
+    fx.updateAim(me);
+    expect(fx.aimLanding()).toBeNull();
+
+    me.hands.right.active = 0;
+    fx.updateAim(null); // spectating, or no player
+    expect(fx.aimLanding()).toBeNull();
   });
 });
