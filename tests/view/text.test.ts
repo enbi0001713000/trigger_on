@@ -1,7 +1,12 @@
 import { describe, expect, test } from 'vitest';
-import { coreText, feedText, handText, hitText, remainingText, resultHeading } from '../../src/view/text';
+import { coreText, feedText, handText, hitText, remainingText, resultHeading, TEXT } from '../../src/view/text';
 
 describe('screen text', () => {
+  test("the title's controls line names the mouse wheel (splitting) and F (wire grab)", () => {
+    expect(TEXT.controls).toContain('ホイール 弾の分割');
+    expect(TEXT.controls).toContain('F ワイヤー');
+  });
+
   test('remaining time counts down in mm:ss, rounding up', () => {
     expect(remainingText(600, 0)).toBe('残り 10:00');
     expect(remainingText(600, 18.6)).toBe('残り 09:42');

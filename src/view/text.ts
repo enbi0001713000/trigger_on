@@ -22,7 +22,7 @@ export const TEXT = {
   wireRefused: 'ワイヤーを張れません',
   pick: 'ギアを選ぶ',
   difficulty: '難易度',
-  controls: 'WASD 移動 / Space ジャンプ / Shift ダッシュ / 左クリック 右手 / 右クリック 左手 / E・Q 切り替え / C 指示 / Esc 一時停止',
+  controls: 'WASD 移動 / Space ジャンプ / Shift ダッシュ / 左クリック 右手 / 右クリック 左手 / E・Q 切り替え / ホイール 弾の分割 / F ワイヤーにつかまる / C 指示 / Esc 一時停止',
   clickToPlay: 'クリックで開始（Esc で一時停止）',
   loading: '読み込み中…',
   loadFailed: '読み込みに失敗しました',

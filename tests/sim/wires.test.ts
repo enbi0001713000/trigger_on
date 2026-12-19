@@ -220,3 +220,17 @@ test('a wire between two building fronts that are not quite flush is strung', as
   string(t, { x: -20, y: 4, z: 50.02 }, { x: -10, y: 4, z: 50 });
   expect(t.wires.wires).toHaveLength(1);
 });
+
+test('after sliding into the end at a wall, the slider drops free and can walk away', async () => {
+  const t = await towerWire();
+  grabAt(t, t.A);
+  t.run(1.2);
+  expect(t.wires.sliding(t.A)).toBe(false);
+  t.run(1.5);
+  expect(t.A.feet.y).toBeLessThan(0.5);
+  const x0 = t.A.feet.x;
+  expect(x0).toBeLessThanOrEqual(13 - 0.35 + 0.05);
+  t.A.intent.moveZ = -1;
+  t.run(0.5);
+  expect(t.A.feet.x).toBeLessThan(x0 - 1);
+});
