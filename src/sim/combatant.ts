@@ -5,7 +5,7 @@ import { createHands, type HandsState, type Loadout } from '../core/loadout';
 import { DEFAULT_SPLIT, type SplitCount } from '../core/split';
 import { emptyIntent, forward, right, type Hand, type Intent, type Order, type TeamId, type Vec3 } from '../core/types';
 import type { MatchRules } from '../data/rules';
-import { GRAVITY_Y, LAYER_CHARACTER, LAYER_STATIC, type World } from './world';
+import { GRAVITY_Y, LAYER_CHARACTER, LAYER_STATIC, LAYER_WIRE, type World } from './world';
 
 export interface MemberDef {
   id: string;
@@ -25,6 +25,8 @@ export const MOVE = {
   capsuleRadius: 0.35,
   fallResetY: -20,
 };
+/** On a wire, running across it goes at this fraction of the speed. */
+const WIRE_SIDEWAYS = 0.3;
 
 /** Rate (1/s) at which air control eases horizontal velocity toward the input, before the airControl factor. */
 const AIR_EASE = 8;
@@ -48,6 +50,10 @@ export class Combatant {
   /** Cloaked: hard to see beyond the cloak's reveal range. Toggled by the cloak in `cloakHand`. */
   cloaked = false;
   cloakHand: Hand | null = null;
+  /** Standing on a wire: its horizontal direction. Sideways running is damped while set. */
+  wireAssist: Vec3 | null = null;
+  /** Held by a wire slide: placed each tick instead of moved by physics. */
+  private attached = false;
 
   private controller: PhysicsCharacterController | null;
   private vy = 0;
@@ -75,7 +81,7 @@ export class Combatant {
       world.scene,
     );
     this.controller.shape.filterMembershipMask = LAYER_CHARACTER;
-    this.controller.shape.filterCollideMask = LAYER_STATIC;
+    this.controller.shape.filterCollideMask = LAYER_STATIC | LAYER_WIRE;
     this.lastFeet = { ...spawnFeet };
   }
 
@@ -112,6 +118,7 @@ export class Combatant {
     const cc = this.controller;
     this.yaw = this.intent.yaw;
     this.pitch = this.intent.pitch;
+    if (this.attached) return;
 
     const mult = moveMultipliers(this.body, this.rules);
     let mx = this.intent.moveX;
@@ -128,8 +135,15 @@ export class Combatant {
     }
     const r = right(this.yaw);
     const f = forward(this.yaw);
-    const wantX = (r.x * mx + f.x * mz) * speed;
-    const wantZ = (r.z * mx + f.z * mz) * speed;
+    let wantX = (r.x * mx + f.x * mz) * speed;
+    let wantZ = (r.z * mx + f.z * mz) * speed;
+    const a = this.wireAssist;
+    if (a) {
+      // On a wire: keep running along it, damp running off its side.
+      const along = wantX * a.x + wantZ * a.z;
+      wantX = along * a.x + (wantX - along * a.x) * WIRE_SIDEWAYS;
+      wantZ = along * a.z + (wantZ - along * a.z) * WIRE_SIDEWAYS;
+    }
 
     if (this.rising && this.vy <= 0) this.rising = false;
     const support = cc.checkSupport(dt, DOWN);
@@ -172,16 +186,39 @@ export class Combatant {
     this.rising = false;
   }
 
-  /** Runs at `factor` of normal speed for the next `sec` seconds. */
   /** Ends the cloak, if it is on. */
   uncloak(): void {
     this.cloaked = false;
     this.cloakHand = null;
   }
 
+  /** Runs at `factor` of normal speed for the next `sec` seconds. */
   slow(sec: number, factor: number): void {
     this.slowLeft = sec;
     this.slowFactor = factor;
+  }
+
+  /** Held by a wire slide: the feet are put at `feet`, and physics leaves the body alone until detach. */
+  attach(feet: Vec3): void {
+    this.attached = true;
+    this.lastFeet = { ...feet };
+    if (!this.controller) return;
+    this.controller.setPosition(new Vector3(feet.x, feet.y + MOVE.capsuleHeight / 2, feet.z));
+    this.controller.setVelocity(Vector3.Zero());
+    this.vy = 0;
+    this.rising = false;
+    this.onGround = false;
+  }
+
+  /** Let go of a wire, flying on at `vel` as if airborne. */
+  detach(vel: Vec3): void {
+    this.attached = false;
+    if (!this.controller) return;
+    this.velocity.set(vel.x, vel.y, vel.z);
+    this.controller.setVelocity(this.velocity);
+    this.vy = vel.y;
+    this.rising = vel.y > 0;
+    this.onGround = false;
   }
 
   /** An upward kick (jump pad). */

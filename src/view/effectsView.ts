@@ -56,6 +56,8 @@ export class EffectsView {
   private readonly pads = new Map<number, Mesh>();
   private readonly mats = new Map<string, StandardMaterial>();
   private readonly blasts = new Map<Blast, Mesh>();
+  private readonly wireLines = new Map<number, Mesh>();
+  private readonly markers = new Map<string, Mesh>();
   private aimLine: Mesh | null = null;
   private aimRing: Mesh | null = null;
   private landing: Vec3 | null = null;
@@ -71,6 +73,48 @@ export class EffectsView {
     this.updateShields();
     this.updatePads();
     this.updateBlasts();
+    this.updateWires();
+  }
+
+  wireCounts(): { wires: number; markers: number } {
+    return { wires: this.wireLines.size, markers: this.markers.size };
+  }
+
+  /** Each wire as a thin bright line in its team's colour; a small marker at each pending first anchor. */
+  private updateWires(): void {
+    const live = new Set<number>();
+    for (const w of this.sim.wires.wires) {
+      live.add(w.id);
+      if (this.wireLines.has(w.id)) continue;
+      const line = CreateTube(`wire-line-${w.id}`, { path: [toV(w.a), toV(w.b)], radius: 0.04, tessellation: 6 }, this.scene);
+      line.material = this.glowMat(`wire-${w.team}`, TEAM_COLORS[w.team]);
+      line.isPickable = false;
+      this.wireLines.set(w.id, line);
+    }
+    for (const [id, m] of this.wireLines) {
+      if (live.has(id)) continue;
+      m.dispose();
+      this.wireLines.delete(id);
+    }
+    const pending = new Set<string>();
+    for (const c of this.sim.combatants) {
+      const at = this.sim.wires.pending(c);
+      if (!at) continue;
+      pending.add(c.id);
+      let m = this.markers.get(c.id);
+      if (!m) {
+        m = CreateSphere(`wire-mark-${c.id}`, { diameter: 0.35, segments: 8 }, this.scene);
+        m.material = this.glowMat(`wire-${c.team}`, TEAM_COLORS[c.team]);
+        m.isPickable = false;
+        this.markers.set(c.id, m);
+      }
+      m.position.set(at.x, at.y, at.z);
+    }
+    for (const [id, m] of this.markers) {
+      if (pending.has(id)) continue;
+      m.dispose();
+      this.markers.delete(id);
+    }
   }
 
   blastCount(): number {

@@ -83,3 +83,25 @@ describe('blast effect', () => {
     expect(fx.blastCount()).toBe(0);
   });
 });
+
+describe('wires', () => {
+  test('draws each wire as a line and a marker at a pending anchor, and drops them when gone', async () => {
+    const sim = await makeTraining({ right: [null, null, null, null], left: ['wire', null, null, null] });
+    const fx = new EffectsView(sim.world.scene, sim);
+    const me = sim.player()!;
+    sim.wires.wires.push({ id: 99, ownerId: me.id, team: me.team, a: { x: 0, y: 5, z: 0 }, b: { x: 10, y: 5, z: 0 } });
+    // Aim at the 6 m box and press once: a pending anchor.
+    const p = { x: -20, y: 3, z: 32 };
+    const e = me.eye;
+    me.yaw = Math.atan2(p.x - e.x, p.z - e.z);
+    me.pitch = Math.atan2(p.y - e.y, Math.hypot(p.x - e.x, p.z - e.z));
+    sim.wires.handleUse(me, 'left', true, sim.time);
+    expect(sim.wires.pending(me)).not.toBeNull();
+    fx.update();
+    expect(fx.wireCounts()).toEqual({ wires: 1, markers: 1 });
+    sim.wires.wires.length = 0;
+    sim.wires.removeOwnedBy(me.id); // clears the pending anchor
+    fx.update();
+    expect(fx.wireCounts()).toEqual({ wires: 0, markers: 0 });
+  });
+});

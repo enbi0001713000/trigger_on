@@ -39,6 +39,8 @@ export class InputState {
   scoped = false;
   /** Pellets per shooter volley; the mouse wheel changes it. */
   split: SplitCount = DEFAULT_SPLIT;
+  /** F was pressed since the last intent: grab (or let go of) a wire. */
+  private grabQueued = false;
 
   constructor(yaw = 0, pitch = 0) {
     this._yaw = yaw;
@@ -91,6 +93,7 @@ export class InputState {
       }
     }
     if (code === 'KeyC') this.wheel = { x: 0, y: 0 };
+    if (code === 'KeyF') this.grabQueued = true;
   }
 
   keyUp(code: string, now: number): void {
@@ -144,6 +147,7 @@ export class InputState {
     this.pendingSwitch = { right: null, left: null };
     this.wheel = null;
     this.scoped = false;
+    this.grabQueued = false;
   }
 
   /** This frame's intent. Switch requests are handed out once. */
@@ -169,8 +173,10 @@ export class InputState {
       switchRight: this.pendingSwitch.right,
       switchLeft: this.pendingSwitch.left,
       split: this.split,
+      grab: this.grabQueued,
     };
     this.pendingSwitch = { right: null, left: null };
+    this.grabQueued = false;
     return intent;
   }
 

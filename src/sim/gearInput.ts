@@ -5,6 +5,7 @@ import type { MatchRules } from '../data/rules';
 import type { CombatSystem } from './combat';
 import type { Combatant } from './combatant';
 import type { SupportSystem } from './support';
+import type { WireSystem } from './wires';
 
 const HANDS: Hand[] = ['right', 'left'];
 
@@ -19,10 +20,11 @@ export class GearInput {
     private readonly rules: MatchRules,
     private readonly combat: CombatSystem,
     private readonly support: SupportSystem,
+    private readonly wires: WireSystem | null = null,
   ) {}
 
   process(all: Combatant[], now: number): void {
-    const uses: { c: Combatant; hand: Hand; pressed: boolean; held: boolean; released: boolean; isSupport: boolean }[] = [];
+    const uses: { c: Combatant; hand: Hand; pressed: boolean; held: boolean; released: boolean; isSupport: boolean; isWire: boolean }[] = [];
     for (const c of all) {
       if (c.isOut) continue;
       c.split = c.intent.split;
@@ -38,10 +40,14 @@ export class GearInput {
         this.prevHeld.set(key, held);
         const slot = c.hands[hand];
         const gear = slot.slots[slot.active];
-        uses.push({ c, hand, pressed, held, released, isSupport: gear !== null && GEARS[gear].kind === 'support' });
+        uses.push({ c, hand, pressed, held, released, isSupport: gear !== null && GEARS[gear].kind === 'support', isWire: gear === 'wire' });
       }
     }
-    for (const u of uses) if (u.isSupport) this.support.handleUse(u.c, u.hand, u.pressed, u.held, now);
+    for (const u of uses) {
+      if (!u.isSupport) continue;
+      this.support.handleUse(u.c, u.hand, u.pressed, u.held, now);
+      if (u.isWire) this.wires?.handleUse(u.c, u.hand, u.pressed, now);
+    }
     for (const u of uses) if (!u.isSupport) this.combat.handleUse(u.c, u.hand, u.pressed, u.held, now, all, u.released);
   }
 }

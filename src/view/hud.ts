@@ -8,6 +8,8 @@ import { TEXT, coreText, feedText, handText, hitText, remainingText } from './te
 import './hud.css';
 
 const FEED_SEC = 5;
+/** How long 「ワイヤーを張れません」 stays up. */
+const WIRE_REFUSED_SEC = 1.5;
 const FEED_MAX = 5;
 const HANDS: Hand[] = ['right', 'left'];
 const LIMBS: LimbId[] = ['armL', 'armR', 'legL', 'legR'];
@@ -63,6 +65,9 @@ export class Hud {
   private feedDirty = true;
   private readonly lastHit: HTMLDivElement;
   private readonly cloakTag: HTMLDivElement;
+  private readonly wireTag: HTMLDivElement;
+  /** Until when the last refused wire of the focus is reported. */
+  private wireRefusedUntil = -Infinity;
   private readonly training: boolean;
 
   constructor(
@@ -71,6 +76,9 @@ export class Hud {
     opts: { training?: boolean } = {},
   ) {
     this.training = opts.training ?? false;
+    sim.wires.on((e) => {
+      if (e.c === this.focus) this.wireRefusedUntil = sim.time + WIRE_REFUSED_SEC;
+    });
     this.box = el('div', 'hud', root);
     setClass(this.box, 'is-training', this.training);
     const top = el('div', 'hud-top', this.box);
@@ -87,6 +95,7 @@ export class Hud {
     this.feed = el('ol', 'hud-feed', this.box);
     this.lastHit = el('div', 'hud-lasthit', this.box);
     this.cloakTag = el('div', 'hud-cloak', this.box);
+    this.wireTag = el('div', 'hud-cloak hud-wire', this.box);
     el('div', 'hud-crosshair', this.box);
     el('div', 'hud-scope', this.box);
 
@@ -177,6 +186,8 @@ export class Hud {
     for (const limb of LIMBS) setClass(this.figure.querySelector(`[data-part="${limb}"]`)!, 'is-lost', c.body.limbs[limb].lost);
     setClass(this.figure, 'is-out', c.isOut);
     setText(this.cloakTag, c.cloaked ? TEXT.cloaked : '');
+    const wireText = now < this.wireRefusedUntil ? TEXT.wireRefused : sim.wires.pending(c) ? TEXT.wirePending : '';
+    setText(this.wireTag, wireText);
 
     for (const hand of HANDS) {
       const slot = c.hands[hand];

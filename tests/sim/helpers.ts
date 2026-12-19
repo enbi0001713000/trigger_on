@@ -24,6 +24,7 @@ import { trainingTeams } from '../../src/data/training';
 import type { MatchRules } from '../../src/data/rules';
 import type { TeamId } from '../../src/core/types';
 import type { GearId } from '../../src/data/gears';
+import { WireSystem } from '../../src/sim/wires';
 
 export const v = (x: number, y: number, z: number) => new Vector3(x, y, z);
 
@@ -477,4 +478,103 @@ export function knockOut(m: MatchSim, victim: Combatant, byTeam: TeamId): void {
 
 export function knockOutTeams(m: MatchSim, teams: TeamId[], byTeam: TeamId): void {
   for (const c of m.combatants) if (teams.includes(c.team)) knockOut(m, c, byTeam);
+}
+
+/** Tower faces 26 m apart (x = ±13), 8 m up: a wire between them runs along x at y = 8. */
+export const TOWER_FACES = { west: { x: -13, y: 8, z: 0 }, east: { x: 13, y: 8, z: 0 } };
+/** Pillar faces either side of a 10 m wall across x = 0 at z = 40. */
+export const WALLED_FACES = { west: { x: -11, y: 6, z: 40 }, east: { x: 11, y: 6, z: 40 } };
+
+/**
+ * A flat floor with two 10 m towers (4 m square, centres x = ±15, z = 0), and at z = 40 two pillars (x = ±12)
+ * with a wall between them. A (blue-1) holds a wire in its left hand; `more` adds combatants (red-1, red-2, ...).
+ * The loop runs like the match: gear, grabs, movement, attacks, support, wires, then outs.
+ */
+export async function wireWorld(opts: { at?: Vec3; more?: Vec3[] } = {}) {
+  const scene = newScene();
+  const deps = await loadNodeDeps();
+  const world = await createWorld(scene, deps, (s) => {
+    const box = (name: string, w: number, h: number, d: number, x: number, z: number) => {
+      const m = MeshBuilder.CreateBox(name, { width: w, height: h, depth: d }, s);
+      m.position.set(x, h / 2, z);
+      return m;
+    };
+    const ground = MeshBuilder.CreateBox('ground', { width: 200, depth: 200, height: 1 }, s);
+    ground.position.y = -0.5;
+    return {
+      meshes: [
+        ground,
+        box('towerW', 4, 10, 4, -15, 0),
+        box('towerE', 4, 10, 4, 15, 0),
+        box('pillarW', 2, 10, 2, -12, 40),
+        box('pillarE', 2, 10, 2, 12, 40),
+        box('wall', 1, 10, 4, 0, 40),
+      ],
+      halfSize: 100,
+    };
+  });
+  const rules = DEFAULT_RULES;
+  const member = (id: string, team: TeamId, left: (GearId | null)[] = []): MemberDef => ({
+    id,
+    name: id,
+    team,
+    maxGauge: 100,
+    loadout: { right: [null, null, null, null], left: [...left, null, null, null, null].slice(0, 4) },
+  });
+  const A = new Combatant(world, member('blue-1', 'blue', ['wire']), opts.at ?? { x: 0, y: 0, z: -10 }, rules);
+  const others = (opts.more ?? []).map((at, i) => new Combatant(world, member(`red-${i + 1}`, 'red'), at, rules));
+  const all: Combatant[] = [A, ...others];
+  let now = 0;
+  const support = new SupportSystem(rules);
+  const combat = new CombatSystem(world, rules, createRng(1), {
+    onDamage: () => {},
+    onShot: () => {},
+    blockers: () => support.blockers(all, now),
+  });
+  const wires = new WireSystem(world);
+  const gearInput = new GearInput(rules, combat, support, wires);
+  const oneTick: Hand[] = [];
+  const processed = new Set<string>();
+  const stepper = new FixedStepper(world, (dt) => {
+    gearInput.process(all, now);
+    for (const c of all) {
+      if (c.intent.grab && !c.isOut) wires.grab(c);
+      c.intent.grab = false;
+    }
+    for (const c of all) c.step(dt);
+    combat.tick(dt, now, all);
+    support.tick(now, all, dt);
+    wires.tick(dt, now, all);
+    for (const hand of oneTick.splice(0)) {
+      if (hand === 'right') A.intent.useRight = false;
+      else A.intent.useLeft = false;
+    }
+    now += dt;
+    for (const c of all) {
+      if (!c.isOut || processed.has(c.id)) continue;
+      processed.add(c.id);
+      wires.removeOwnedBy(c.id);
+      c.retire();
+    }
+  });
+  return {
+    world,
+    A,
+    others,
+    all,
+    wires,
+    now: () => now,
+    run: (seconds: number) => void stepper.advanceSim(seconds),
+    /** Points A's intent at a world point from its eye. */
+    aimAt(p: Vec3) {
+      const e = A.eye;
+      A.intent.yaw = Math.atan2(p.x - e.x, p.z - e.z);
+      A.intent.pitch = Math.atan2(p.y - e.y, Math.hypot(p.x - e.x, p.z - e.z));
+    },
+    press(hand: Hand) {
+      if (hand === 'right') A.intent.useRight = true;
+      else A.intent.useLeft = true;
+      oneTick.push(hand);
+    },
+  };
 }

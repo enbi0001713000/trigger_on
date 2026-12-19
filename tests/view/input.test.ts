@@ -192,3 +192,16 @@ describe('resolveCommand', () => {
     expect(resolveCommand('focus', { world, from: me.eye, dir: { x: 0, y: 0, z: 1 }, self: me, all })).toBeNull();
   });
 });
+
+describe('grab key', () => {
+  test('F sets grab for one frame', () => {
+    const s = new InputState();
+    expect(s.toIntent(0).grab).toBe(false);
+    s.keyDown('KeyF', 0);
+    expect(s.toIntent(0).grab).toBe(true);
+    expect(s.toIntent(0).grab).toBe(false); // held, but only the press grabs
+    s.keyUp('KeyF', 0);
+    s.keyDown('KeyF', 0);
+    expect(s.toIntent(0).grab).toBe(true);
+  });
+});

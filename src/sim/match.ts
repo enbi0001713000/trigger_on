@@ -15,6 +15,7 @@ import { TRAINING_DUMMIES, TRAINING_PLAYER, type DummyDef } from '../data/traini
 import { CombatSystem, type DamageEvent } from './combat';
 import { Combatant } from './combatant';
 import { GearInput } from './gearInput';
+import { WireSystem } from './wires';
 import { pickSpawnPoints } from './spawn';
 import { FixedStepper } from './stepper';
 import { SupportSystem } from './support';
@@ -63,6 +64,7 @@ interface DummyState {
 export class MatchSim {
   readonly combat: CombatSystem;
   readonly support: SupportSystem;
+  readonly wires: WireSystem;
   readonly score: ScoreBook;
   readonly stepper: FixedStepper;
   time = 0;
@@ -132,7 +134,8 @@ export class MatchSim {
       },
       blockers: () => this.support.blockers(this.combatants, this.time),
     });
-    this.gearInput = new GearInput(rules, this.combat, this.support);
+    this.wires = new WireSystem(world);
+    this.gearInput = new GearInput(rules, this.combat, this.support, this.wires);
     this.stepper = new FixedStepper(world, (dt) => this.tick(dt));
 
     const playerTeam = this.combatants.find((c) => c.id === setup.playerMemberId)?.team ?? null;
@@ -198,15 +201,21 @@ export class MatchSim {
       // Switch requests are one-shot: a frame that runs several ticks must not cycle several slots.
       this.playerIntent.switchRight = null;
       this.playerIntent.switchLeft = null;
+      this.playerIntent.grab = false;
     }
     if (this.training) this.scriptTraining(now);
     // 3. Gear
     this.gearInput.process(all, now);
+    for (const c of all) {
+      if (c.intent.grab && !c.isOut) this.wires.grab(c);
+      c.intent.grab = false;
+    }
     // 4. Movement
     for (const c of all) c.step(dt);
     // 5. Attacks and support in flight
     this.combat.tick(dt, now, all);
     this.support.tick(now, all, dt);
+    this.wires.tick(dt, now, all);
     // 6. Leak from lost limbs
     for (const c of all) if (!c.isOut) tickLeak(c.body, dt, this.setup.rules);
 
@@ -219,6 +228,7 @@ export class MatchSim {
       this.processedOuts.add(c.id);
       const cause = c.body.outCause ?? 'gauge';
       const credited = this.training ? null : this.score.recordOut(c.id, c.team, cause, this.time);
+      this.wires.removeOwnedBy(c.id);
       c.retire();
       const dummy = this.dummies.get(i);
       if (dummy) dummy.respawnAt = this.time + TRAINING_RESPAWN_SEC;
@@ -244,6 +254,7 @@ export class MatchSim {
   /** Frees the match's physics characters, navmesh and scene. The sim must not tick afterwards. */
   dispose(): void {
     for (const c of this.combatants) c.retire();
+    this.wires.dispose();
     this.listeners.clear();
     this.world.dispose();
   }

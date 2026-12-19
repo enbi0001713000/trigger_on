@@ -121,3 +121,29 @@ test("the player's split comes from the intent", async () => {
   sim.tick(1 / 60);
   expect(p.split).toBe(8);
 }, T);
+
+test('the match loop strings wires, grabs once per F press, and frees wires on dispose', async () => {
+  const m = await makeTraining({ right: [null, null, null, null], left: ['wire', null, null, null] });
+  const me = m.player()!;
+  const aim = (p: { x: number; y: number; z: number }) => {
+    const e = me.eye;
+    return { yaw: Math.atan2(p.x - e.x, p.z - e.z), pitch: Math.atan2(p.y - e.y, Math.hypot(p.x - e.x, p.z - e.z)) };
+  };
+  const press = (p: { x: number; y: number; z: number }) => {
+    m.setPlayerIntent({ ...emptyIntent(), ...aim(p) }); // turn first: gear fires along last tick's facing
+    stepFor(m, 0.05);
+    m.setPlayerIntent({ ...emptyIntent(), ...aim(p), useLeft: true });
+    stepFor(m, 1 / 60);
+    m.setPlayerIntent({ ...emptyIntent(), ...aim(p) });
+    stepFor(m, 0.05);
+  };
+  press({ x: -20, y: 3, z: 32 }); // the 6 m box
+  press({ x: -10, y: 3, z: 32 }); // the 10 m box
+  expect(m.wires.wires).toHaveLength(1);
+  const w = m.wires.wires[0];
+  me.teleport({ x: (w.a.x + w.b.x) / 2, y: 0, z: (w.a.z + w.b.z) / 2 });
+  m.setPlayerIntent({ ...emptyIntent(), yaw: Math.PI / 2, grab: true });
+  stepFor(m, 2 / 60); // one frame, two ticks: grabs once, does not let go again
+  expect(m.wires.sliding(me)).toBe(true);
+  expect(() => m.dispose()).not.toThrow();
+});
