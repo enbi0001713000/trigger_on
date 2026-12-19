@@ -2,7 +2,9 @@ import type { Difficulty } from './data/difficulty';
 import { startMatch, type MatchHandle } from './view/boot';
 import { parseLaunchParams } from './view/params';
 import { closeScreens, setStatus, showResult, showTitle } from './view/screens';
-import { browserStore, loadDifficulty, saveDifficulty } from './view/settings';
+import { browserStore, loadDifficulty, loadSquad, saveDifficulty } from './view/settings';
+import { DEFAULT_BLUE } from './data/teams';
+import type { Loadout } from './core/loadout';
 import { TEXT } from './view/text';
 
 declare global {
@@ -18,6 +20,8 @@ const fixedSeed = new URLSearchParams(location.search).has('seed');
 const store = browserStore();
 /** The URL's difficulty, else the last one started here, else やさしい. */
 let difficulty: Difficulty = params.difficulty ?? loadDifficulty(store) ?? 'easy';
+/** Blue's loadouts: the last saved squad, else the default one. */
+let squad: Loadout[] = loadSquad(store) ?? DEFAULT_BLUE;
 
 const app = document.getElementById('app')!;
 app.textContent = '';
@@ -62,6 +66,7 @@ function play(seed: number): void {
     seed,
     autoplay: params.autoplay,
     difficulty,
+    blue: squad,
     timeLimit: params.timeLimit,
     ui,
     onEnd: (result) =>

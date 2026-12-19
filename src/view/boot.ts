@@ -4,7 +4,8 @@ import { Scene } from '@babylonjs/core/scene.js';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector.js';
 import { twoHandedActive } from '../core/loadout';
 import { DEFAULT_RULES } from '../data/rules';
-import { M1_TEAMS } from '../data/teams';
+import { squadTeams } from '../data/teams';
+import type { Loadout } from '../core/loadout';
 import type { Combatant } from '../sim/combatant';
 import { MatchSim, type MatchResult } from '../sim/match';
 import { AvatarView } from './avatarView';
@@ -30,6 +31,8 @@ export interface MatchOptions {
   autoplay: boolean;
   /** Enemy squads' AI strength. */
   difficulty: Difficulty;
+  /** The player's squad loadouts (青-1..3). */
+  blue: Loadout[];
   timeLimit?: number;
   /** Overlay for the HUD and the pause screen. Without it the match runs bare (no HUD). */
   ui?: HTMLElement;
@@ -60,7 +63,7 @@ export async function startMatch(canvas: HTMLCanvasElement, opts: MatchOptions):
   const rules = opts.timeLimit ? { ...DEFAULT_RULES, timeLimit: opts.timeLimit } : DEFAULT_RULES;
   const sim = await MatchSim.create(scene, deps, {
     seed: opts.seed,
-    teams: M1_TEAMS,
+    teams: squadTeams(opts.blue),
     playerMemberId: PLAYER_ID,
     playerAi: opts.autoplay,
     difficulty: opts.difficulty,
