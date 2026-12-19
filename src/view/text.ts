@@ -17,6 +17,7 @@ export const TEXT = {
   presetLoad: '読み込み',
   presetEmpty: '（空）',
   resumeTraining: '続ける',
+  cloaked: '透明化中',
   pick: 'ギアを選ぶ',
   difficulty: '難易度',
   controls: 'WASD 移動 / Space ジャンプ / Shift ダッシュ / 左クリック 右手 / 右クリック 左手 / E・Q 切り替え / C 指示 / Esc 一時停止',

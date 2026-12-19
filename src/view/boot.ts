@@ -159,6 +159,7 @@ export async function startMatch(canvas: HTMLCanvasElement, opts: MatchOptions):
       if (faded && faded !== av) faded.setOpacity(1);
       av.setOpacity((camera.distance - FADE_NEAR) / (FADE_FAR - FADE_NEAR));
       faded = av;
+      for (const a of avatars.values()) a.setCloakView(a === av);
 
       if (hud) {
         hud.setFocus(target, spectating);

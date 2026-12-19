@@ -166,7 +166,7 @@ export class CombatSystem {
     slot.readyAt = now + def.cooldown;
 
     const eye = c.eye;
-    this.hooks.onShot({ shooter: c, gear, from: eye, time: now });
+    this.fired({ shooter: c, gear, from: eye, time: now });
     if (def.kind === 'melee') {
       this.swings.push({ owner: c, gear, at: now + BLADE_DELAY });
       if (def.slowSec > 0) c.slow(def.slowSec, def.slowFactor);
@@ -193,7 +193,7 @@ export class CombatSystem {
     slot.readyAt = now + def.cooldown;
     const k = Math.min(1, (now - start) / def.chargeSec);
     const eye = c.eye;
-    this.hooks.onShot({ shooter: c, gear, from: eye, time: now });
+    this.fired({ shooter: c, gear, from: eye, time: now });
     this.spawnRound(c, gear, eye, k < 0.5 ? def.damage / 2 : def.damage);
   }
 
@@ -224,6 +224,12 @@ export class CombatSystem {
     });
   }
 
+  /** An attack went off: it ends the shooter's cloak, and others may hear it. */
+  private fired(e: ShotEvent): void {
+    e.shooter.uncloak();
+    this.hooks.onShot(e);
+  }
+
   /** Daggers in hand: the stock less those thrown that have not come back yet. */
   daggersReady(c: Combatant, hand: Hand, now: number): number {
     const back = this.returns.get(`${c.id}:${hand}`) ?? [];
@@ -242,7 +248,7 @@ export class CombatSystem {
     const eye = c.eye;
     if (now - at + 1e-9 < def.holdSec) {
       slot.readyAt = now + def.cooldown;
-      this.hooks.onShot({ shooter: c, gear: 'throwDagger', from: eye, time: now });
+      this.fired({ shooter: c, gear: 'throwDagger', from: eye, time: now });
       this.swings.push({ owner: c, gear: 'throwDagger', at: now + BLADE_DELAY });
       return;
     }
@@ -251,7 +257,7 @@ export class CombatSystem {
     const back = (this.returns.get(key) ?? []).filter((t) => t > now);
     back.push(now + def.returnSec);
     this.returns.set(key, back);
-    this.hooks.onShot({ shooter: c, gear: 'throwDagger', from: eye, time: now });
+    this.fired({ shooter: c, gear: 'throwDagger', from: eye, time: now });
     this.projectiles.push({
       id: this.nextId++,
       owner: c,
@@ -348,6 +354,7 @@ export class CombatSystem {
       const to = sub(e.chest, eye);
       const d = len(to);
       if (d < 1e-6 || dot(to, aim) / d < cosCone) continue;
+      if (e.cloaked && d > GEARS.cloak.revealRange) continue;
       if (this.world.raycast(eye, e.chest).hit) continue;
       if (!best || d < best.d) best = { id: e.id, d };
     }

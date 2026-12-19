@@ -18,6 +18,9 @@ import { outline, toonMaterial } from './toon';
 /** How long the light pillar of a forced return stays up. */
 export const PILLAR_SEC = 0.6;
 const PILLAR_HEIGHT = 40;
+/** A cloaked figure's visibility to others, and to the camera watching it. */
+const CLOAK_OTHERS = 0.12;
+const CLOAK_WATCHED = 0.5;
 const SKIN = '#d9b49a';
 const VISOR = '#20232c';
 const LIMBS: LimbId[] = ['armL', 'armR', 'legL', 'legR'];
@@ -82,7 +85,11 @@ export class AvatarView {
 
   private readonly wrists: Record<Hand, TransformNode>;
   private readonly meshes: Mesh[];
+  /** The camera's fade (setOpacity). */
   private opacity = 1;
+  /** The cloak's ceiling on visibility: 1 when uncloaked. */
+  private cloakCap = 1;
+  private shown = 1;
   private outAt: number | null = null;
   private done = false;
   private walked = 0;
@@ -229,9 +236,23 @@ export class AvatarView {
 
   /** 1 = solid with outlines; below 1 the figure turns see-through (a camera close behind); 0 hides it. */
   setOpacity(a: number): void {
-    const v = Math.max(0, Math.min(1, a));
-    if (v === this.opacity) return;
-    this.opacity = v;
+    this.opacity = Math.max(0, Math.min(1, a));
+    this.applyVisibility();
+  }
+
+  /**
+   * A cloaked figure is drawn nearly invisible (0.12), or half-visible (0.5) for the watched member, without
+   * outlines. It only ever lowers what the camera fade allows.
+   */
+  setCloakView(watched: boolean): void {
+    this.cloakCap = this.c.cloaked ? (watched ? CLOAK_WATCHED : CLOAK_OTHERS) : 1;
+    this.applyVisibility();
+  }
+
+  private applyVisibility(): void {
+    const v = Math.min(this.opacity, this.cloakCap);
+    if (v === this.shown) return;
+    this.shown = v;
     for (const m of this.meshes) m.visibility = v;
     for (const m of Object.values(this.parts)) m.renderOutline = v >= 1;
   }

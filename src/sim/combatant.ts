@@ -3,7 +3,7 @@ import { CharacterSupportedState, PhysicsCharacterController } from '@babylonjs/
 import { createBody, moveMultipliers, type BodyState } from '../core/body';
 import { createHands, type HandsState, type Loadout } from '../core/loadout';
 import { DEFAULT_SPLIT, type SplitCount } from '../core/split';
-import { emptyIntent, forward, right, type Intent, type Order, type TeamId, type Vec3 } from '../core/types';
+import { emptyIntent, forward, right, type Hand, type Intent, type Order, type TeamId, type Vec3 } from '../core/types';
 import type { MatchRules } from '../data/rules';
 import { GRAVITY_Y, LAYER_CHARACTER, LAYER_STATIC, type World } from './world';
 
@@ -45,6 +45,9 @@ export class Combatant {
   lastDamagedBy: string | null = null;
   /** Pellets per shooter volley (set from the intent each tick). */
   split: SplitCount = DEFAULT_SPLIT;
+  /** Cloaked: hard to see beyond the cloak's reveal range. Toggled by the cloak in `cloakHand`. */
+  cloaked = false;
+  cloakHand: Hand | null = null;
 
   private controller: PhysicsCharacterController | null;
   private vy = 0;
@@ -170,6 +173,12 @@ export class Combatant {
   }
 
   /** Runs at `factor` of normal speed for the next `sec` seconds. */
+  /** Ends the cloak, if it is on. */
+  uncloak(): void {
+    this.cloaked = false;
+    this.cloakHand = null;
+  }
+
   slow(sec: number, factor: number): void {
     this.slowLeft = sec;
     this.slowFactor = factor;

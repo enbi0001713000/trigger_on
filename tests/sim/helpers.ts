@@ -213,7 +213,7 @@ export async function duel(opts: {
     for (const c of all) c.step(dt);
     // Support input goes first for everyone, so a shield raised this tick already blocks this tick's shots.
     gearInput.process(all, now);
-    support.tick(now, all);
+    support.tick(now, all, dt);
     combat.tick(dt, now, all);
     for (const hand of oneTick.splice(0)) {
       if (hand === 'right') A.intent.useRight = false;
@@ -292,7 +292,7 @@ function aiLoop(world: World, all: Combatant[], brains: Brain[]) {
     gear.process(all, now);
     all.forEach((c) => c.step(dt));
     combat.tick(dt, now, all);
-    support.tick(now, all);
+    support.tick(now, all, dt);
     now += dt;
     tickN++;
   });

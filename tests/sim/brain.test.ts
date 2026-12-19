@@ -250,3 +250,37 @@ test('AI with a heavy rifle charges about 1 s before firing at a still target', 
   }
   expect(rounds.size).toBe(holds.length); // every hold fired a round (none wasted on the cooldown)
 });
+
+test('spotting a cloaked enemy at 10 m takes twice the spot time', async () => {
+  const t = await aiVsDummy({
+    loadout: { right: ['straightShot', null, null, null], left: [null, null, null, null] },
+    enemyAt: { x: 0, y: 0, z: 10 },
+    enemyLoadout: { right: [null, null, null, null], left: ['cloak', null, null, null] },
+    skill: AI_SKILLS.easy,
+  });
+  t.me.order = { kind: 'move', point: t.me.feet };
+  t.enemy.cloaked = true;
+  t.enemy.cloakHand = 'left';
+  t.run(1.2);
+  expect(t.brain.spotted('red-1')).toBe(false); // easy spots in 0.8 s, a cloaked enemy in 1.6 s
+  t.run(0.6);
+  expect(t.brain.spotted('red-1')).toBe(true);
+});
+
+test('AI cloaks while seeking a target above half gauge; attacking ends it', async () => {
+  const t = await aiVsDummy({
+    loadout: { right: ['straightShot', null, null, null], left: ['cloak', null, null, null] },
+    enemyAt: { x: 0, y: 0, z: 25 },
+    wallAtZ: 12,
+  });
+  t.enemy.body.maxGauge = t.enemy.body.gauge = 1e6;
+  t.me.order = { kind: 'focus', targetId: 'red-1' };
+  t.run(1);
+  expect(t.brain.mode).toBe('seekTarget');
+  expect(t.me.cloaked).toBe(true);
+  const f = t.me.feet; // steps out 6 m in front of the AI
+  t.enemy.teleport({ x: f.x + Math.sin(t.me.yaw) * 6, y: 0, z: f.z + Math.cos(t.me.yaw) * 6 });
+  t.run(2);
+  expect(t.brain.mode).toBe('engage');
+  expect(t.me.cloaked).toBe(false);
+});

@@ -126,3 +126,22 @@ describe('AvatarView', () => {
     expect(lengths[2]).toBeCloseTo(0.45);
   });
 });
+
+describe('cloak view', () => {
+  test('a cloaked member is nearly invisible to others and half-visible when watched', async () => {
+    const { c, view } = await setup();
+    c.cloaked = true;
+    view.setCloakView(false);
+    expect(view.parts.torso.visibility).toBeCloseTo(0.12);
+    expect(view.parts.torso.renderOutline).toBe(false);
+    view.setCloakView(true);
+    expect(view.parts.torso.visibility).toBeCloseTo(0.5);
+    view.setOpacity(0.3); // a close camera fades it further
+    expect(view.parts.torso.visibility).toBeCloseTo(0.3);
+    view.setOpacity(1);
+    c.cloaked = false;
+    view.setCloakView(true);
+    expect(view.parts.torso.visibility).toBe(1);
+    expect(view.parts.torso.renderOutline).toBe(true);
+  });
+});

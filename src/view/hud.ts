@@ -62,6 +62,7 @@ export class Hud {
   private focus: Combatant;
   private feedDirty = true;
   private readonly lastHit: HTMLDivElement;
+  private readonly cloakTag: HTMLDivElement;
   private readonly training: boolean;
 
   constructor(
@@ -85,6 +86,7 @@ export class Hud {
     }
     this.feed = el('ol', 'hud-feed', this.box);
     this.lastHit = el('div', 'hud-lasthit', this.box);
+    this.cloakTag = el('div', 'hud-cloak', this.box);
     el('div', 'hud-crosshair', this.box);
     el('div', 'hud-scope', this.box);
 
@@ -174,6 +176,7 @@ export class Hud {
     this.selfPanel.style.setProperty('--team', TEAM_COLORS[c.team]);
     for (const limb of LIMBS) setClass(this.figure.querySelector(`[data-part="${limb}"]`)!, 'is-lost', c.body.limbs[limb].lost);
     setClass(this.figure, 'is-out', c.isOut);
+    setText(this.cloakTag, c.cloaked ? TEXT.cloaked : '');
 
     for (const hand of HANDS) {
       const slot = c.hands[hand];

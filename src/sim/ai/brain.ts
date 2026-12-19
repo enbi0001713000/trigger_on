@@ -38,6 +38,10 @@ const DASH_BEYOND = 30;
 const SHIELD_RECENT_SEC = 1.5;
 const SHIELD_GAUGE_RATIO = 0.6;
 const BLADE_SWING_DIST = 2.5;
+/** A cloaked enemy is spotted in twice the skill's spot time, and never quicker than this. */
+const CLOAK_SPOT_MIN = 0.3;
+/** Hunting AIs cloak at or above this gauge ratio. */
+const CLOAK_GAUGE_RATIO = 0.5;
 /** Heavy rifle: hold this long for a full charge, or this long for half. */
 const HEAVY_FULL_HOLD = 1.1;
 const HEAVY_HALF_HOLD = 0.6;
@@ -184,7 +188,9 @@ export class Brain {
         continue;
       }
       if (!this.sightSince.has(e.id)) this.sightSince.set(e.id, now);
-      if (now - this.sightSince.get(e.id)! < skill.spotSec) continue;
+      // A cloaked enemy takes twice as long to make out, and never under CLOAK_SPOT_MIN.
+      const spotSec = e.cloaked ? Math.max(CLOAK_SPOT_MIN, 2 * skill.spotSec) : skill.spotSec;
+      if (now - this.sightSince.get(e.id)! < spotSec) continue;
       nowVisible.add(e.id);
       seen.push({ id: e.id, dist: d3(me.feet, e.feet) });
       this.lastSeen.set(e.id, e.feet);
@@ -292,6 +298,7 @@ export class Brain {
         break;
       }
     }
+    if (this.mode === 'seekTarget' || this.mode === 'investigate') this.cloakUp(now);
   }
 
   private engage(now: number): void {
@@ -461,6 +468,27 @@ export class Brain {
     this.fireToggle = ready ? !this.fireToggle : false;
     if (pick.hand === 'right') it.useRight = this.fireToggle;
     else it.useLeft = this.fireToggle;
+  }
+
+  /**
+   * Hunting with at least half the gauge: switch to the cloak and press it once. Engaging switches away or fires,
+   * either of which ends it.
+   */
+  private cloakUp(now: number): void {
+    const me = this.self;
+    if (me.cloaked || me.body.gauge / me.body.maxGauge < CLOAK_GAUGE_RATIO) return;
+    for (const hand of ['right', 'left'] as const) {
+      const slot = me.hands[hand].slots.indexOf('cloak');
+      if (slot < 0 || !armUsable(me.body, hand)) continue;
+      if (me.hands[hand].active !== slot) {
+        if (hand === 'right') me.intent.switchRight = slot;
+        else me.intent.switchLeft = slot;
+      } else if (usableGear(me.hands, hand, me.body, now) === 'cloak') {
+        if (hand === 'right') me.intent.useRight = true;
+        else me.intent.useLeft = true;
+      }
+      return;
+    }
   }
 
   /** The target moved under 1 m in the last 0.5 s, or faces more than 60° away from this AI. */

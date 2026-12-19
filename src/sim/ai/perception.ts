@@ -1,3 +1,4 @@
+import { GEARS } from '../../data/gears';
 import type { Combatant } from '../combatant';
 import type { World } from '../world';
 
@@ -27,7 +28,8 @@ export function canSee(world: World, a: Combatant, b: Combatant, skill: AiSkill)
   const dx = chest.x - eye.x;
   const dy = chest.y - eye.y;
   const dz = chest.z - eye.z;
-  if (Math.hypot(dx, dy, dz) > skill.viewDistance) return false;
+  const range = b.cloaked ? Math.min(skill.viewDistance, GEARS.cloak.revealRange) : skill.viewDistance;
+  if (Math.hypot(dx, dy, dz) > range) return false;
   const flat = Math.hypot(dx, dz);
   if (flat > 1e-6) {
     const cos = (Math.sin(a.yaw) * dx + Math.cos(a.yaw) * dz) / flat;

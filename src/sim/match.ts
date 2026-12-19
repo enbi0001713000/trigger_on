@@ -206,7 +206,7 @@ export class MatchSim {
     for (const c of all) c.step(dt);
     // 5. Attacks and support in flight
     this.combat.tick(dt, now, all);
-    this.support.tick(now, all);
+    this.support.tick(now, all, dt);
     // 6. Leak from lost limbs
     for (const c of all) if (!c.isOut) tickLeak(c.body, dt, this.setup.rules);
 
