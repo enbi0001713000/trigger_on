@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import { GEARS } from '../../src/data/gears';
 import type { Vec3 } from '../../src/core/types';
-import { TOWER_FACES, WALLED_FACES, wireWorld } from './helpers';
+import { makeTraining, TOWER_FACES, WALLED_FACES, wireWorld } from './helpers';
 
 type W = Awaited<ReturnType<typeof wireWorld>>;
 
@@ -186,4 +186,37 @@ test('dispose removes the wire colliders', async () => {
   expect(() => t.wires.dispose()).not.toThrow();
   expect(t.wires.wires).toHaveLength(0);
   expect(t.world.physics.getBodies().length).toBe(before);
+});
+
+test('a wire between two faces in one plane (boxes side by side) is strung', async () => {
+  // The training ground's 6 m and 10 m boxes have their fronts on z = 30.
+  const m = await makeTraining({ right: [null, null, null, null], left: ['wire', null, null, null] });
+  const me = m.player()!;
+  const aim = (q: Vec3) => {
+    const e = me.eye;
+    me.yaw = Math.atan2(q.x - e.x, q.z - e.z);
+    me.pitch = Math.atan2(q.y - e.y, Math.hypot(q.x - e.x, q.z - e.z));
+  };
+  for (const y of [2, 3, 4, 5]) {
+    aim({ x: -20, y, z: 32 });
+    m.wires.handleUse(me, 'left', true, m.time);
+    expect(m.wires.pending(me)).not.toBeNull();
+    aim({ x: -10, y, z: 32 });
+    m.wires.handleUse(me, 'left', true, m.time);
+  }
+  expect(m.wires.wires).toHaveLength(3); // all four strung; the oldest made way for the fourth
+});
+
+test('a wire between two building fronts that are not quite flush is strung', async () => {
+  // Fronts at z = 50.02 (west box) and z = 50 (east box): the straight line between the anchors runs 2 cm inside
+  // the east box near its end, so the clearance check must stand off the surfaces it was aimed at.
+  const t = await wireWorld({
+    at: { x: -15, y: 0, z: 30 },
+    extra: [
+      { w: 4, h: 10, d: 4, x: -20, z: 52.02 },
+      { w: 4, h: 10, d: 4, x: -10, z: 52 },
+    ],
+  });
+  string(t, { x: -20, y: 4, z: 50.02 }, { x: -10, y: 4, z: 50 });
+  expect(t.wires.wires).toHaveLength(1);
 });

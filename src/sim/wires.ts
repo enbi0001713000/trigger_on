@@ -22,7 +22,10 @@ export type WireEvent = { type: 'wireRefused'; c: Combatant };
 /** The wire's collider: wide enough to stand on, thin enough to read as a wire. */
 const WIRE_WIDTH = 0.5;
 const WIRE_THICK = 0.2;
-/** Anchors are pulled this far toward each other before the line between them is checked. */
+/**
+ * The line between the anchors is checked between points stood this far off each anchor, back toward where it
+ * was aimed from, and pulled this far toward each other: never along or inside the surfaces they sit on.
+ */
 const ANCHOR_PULL = 0.3;
 const MIN_LEN = 1;
 /** Standing: this close to the wire sideways, and with the feet this close to its top. */
@@ -71,7 +74,7 @@ interface Slide {
 export class WireSystem {
   readonly wires: Wire[] = [];
   private readonly colliders = new Map<number, { mesh: Mesh; agg: PhysicsAggregate }>();
-  private readonly pend = new Map<string, { at: Vec3; time: number }>();
+  private readonly pend = new Map<string, { at: Vec3; off: Vec3; time: number }>();
   private readonly slides = new Map<string, Slide>();
   private readonly listeners = new Set<(e: WireEvent) => void>();
   private nextId = 1;
@@ -104,16 +107,18 @@ export class WireSystem {
     const aim = forward(c.yaw, c.pitch);
     const hit = this.world.raycast(eye, { x: eye.x + aim.x * def.range, y: eye.y + aim.y * def.range, z: eye.z + aim.z * def.range });
     if (!hit.hit) return;
+    const p = hit.point;
+    const off = { x: p.x - aim.x * ANCHOR_PULL, y: p.y - aim.y * ANCHOR_PULL, z: p.z - aim.z * ANCHOR_PULL };
     const first = this.pend.get(c.id);
     if (!first || now - first.time > def.pendingSec) {
-      this.pend.set(c.id, { at: hit.point, time: now });
+      this.pend.set(c.id, { at: p, off, time: now });
       return;
     }
     this.pend.delete(c.id);
     const a = first.at;
-    const b = hit.point;
+    const b = p;
     const len = dist(a, b);
-    if (len < MIN_LEN || len > def.maxLen || this.blocked(a, b) || !spendGauge(c.body, def.cost)) {
+    if (len < MIN_LEN || len > def.maxLen || this.blocked(first.off, off) || !spendGauge(c.body, def.cost)) {
       for (const fn of this.listeners) fn({ type: 'wireRefused', c });
       return;
     }
@@ -198,8 +203,10 @@ export class WireSystem {
     this.listeners.clear();
   }
 
+  /** Whether something stands between two stood-off anchor points (see ANCHOR_PULL). */
   private blocked(a: Vec3, b: Vec3): boolean {
     const len = dist(a, b);
+    if (len <= 2 * ANCHOR_PULL) return false;
     const k = ANCHOR_PULL / len;
     return this.world.raycast(lerp(a, b, k), lerp(a, b, 1 - k)).hit;
   }

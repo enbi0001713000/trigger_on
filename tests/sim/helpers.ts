@@ -490,7 +490,7 @@ export const WALLED_FACES = { west: { x: -11, y: 6, z: 40 }, east: { x: 11, y: 6
  * with a wall between them. A (blue-1) holds a wire in its left hand; `more` adds combatants (red-1, red-2, ...).
  * The loop runs like the match: gear, grabs, movement, attacks, support, wires, then outs.
  */
-export async function wireWorld(opts: { at?: Vec3; more?: Vec3[] } = {}) {
+export async function wireWorld(opts: { at?: Vec3; more?: Vec3[]; extra?: { w: number; h: number; d: number; x: number; z: number }[] } = {}) {
   const scene = newScene();
   const deps = await loadNodeDeps();
   const world = await createWorld(scene, deps, (s) => {
@@ -509,6 +509,7 @@ export async function wireWorld(opts: { at?: Vec3; more?: Vec3[] } = {}) {
         box('pillarW', 2, 10, 2, -12, 40),
         box('pillarE', 2, 10, 2, 12, 40),
         box('wall', 1, 10, 4, 0, 40),
+        ...(opts.extra ?? []).map((b, i) => box(`extra${i}`, b.w, b.h, b.d, b.x, b.z)),
       ],
       halfSize: 100,
     };
