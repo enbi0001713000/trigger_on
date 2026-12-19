@@ -50,3 +50,23 @@ describe('arc aim line', () => {
     expect(fx.aimLanding()).toBeNull();
   });
 });
+
+describe('blast effect', () => {
+  test('draws a growing, fading sphere per blast and drops it when the blast is pruned', async () => {
+    const sim = await makeMatch({ seed: 3 });
+    const fx = new EffectsView(sim.world.scene, sim);
+    sim.combat.blasts.push({ pos: { x: 0, y: 1, z: 0 }, r: 2, time: sim.time });
+    fx.update();
+    expect(fx.blastCount()).toBe(1);
+    const early = fx.blastLook(0)!;
+    sim.time += 0.2;
+    fx.update();
+    const late = fx.blastLook(0)!;
+    expect(late.size).toBeGreaterThan(early.size);
+    expect(late.size).toBeLessThanOrEqual(4.0001); // the diameter never exceeds the blast's reach
+    expect(late.visibility).toBeLessThan(early.visibility);
+    sim.combat.blasts.length = 0;
+    fx.update();
+    expect(fx.blastCount()).toBe(0);
+  });
+});

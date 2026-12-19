@@ -97,8 +97,11 @@ export async function aiVsDummy(opts: {
   me.intent.yaw = 0;
   enemy.intent.yaw = Math.PI;
   const all = [me, enemy];
-  const brain = brainFor(world, me, all, () => null, 5, opts.skill ?? AI_SKILLS.hard);
-  const loop = aiLoop(world, all, [brain]);
+  let loop: ReturnType<typeof aiLoop> | null = null;
+  const brain = brainFor(world, me, all, () => null, 5, opts.skill ?? AI_SKILLS.hard, undefined, (x) =>
+    loop ? loop.support.shieldActive(x, loop.now()) : false,
+  );
+  loop = aiLoop(world, all, [brain]);
   return { world, me, enemy, brain, run: loop.run, combat: loop.combat, support: loop.support };
 }
 
@@ -293,7 +296,7 @@ function aiLoop(world: World, all: Combatant[], brains: Brain[]) {
     now += dt;
     tickN++;
   });
-  return { run: (seconds: number) => void stepper.advanceSim(seconds), combat, support };
+  return { run: (seconds: number) => void stepper.advanceSim(seconds), combat, support, now: () => now };
 }
 
 function brainFor(
@@ -304,6 +307,7 @@ function brainFor(
   seed: number,
   skill: AiSkill = AI_SKILLS.hard,
   player: { id: string | null; attackersOn: (id: string, except: Combatant) => number } = { id: null, attackersOn: () => 0 },
+  shieldUp?: (c: Combatant) => boolean,
 ): Brain {
   return new Brain(c, {
     world,
@@ -313,6 +317,7 @@ function brainFor(
     skill,
     playerId: player.id,
     attackersOn: player.attackersOn,
+    shieldUp,
   });
 }
 

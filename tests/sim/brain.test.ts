@@ -185,3 +185,41 @@ test('AI never lobs at an enemy in plain sight', async () => {
     expect(t.brain.mode).not.toBe('lob');
   }
 }, 120000);
+
+const drawn = (c: { hands: { right: { slots: (string | null)[]; active: number } } }) => c.hands.right.slots[c.hands.right.active];
+
+test('AI picks the blast shot against a shielding target at 20 m', async () => {
+  const t = await aiVsDummy({
+    loadout: { right: ['straightShot', 'blastShot', null, null], left: [null, null, null, null] },
+    enemyAt: { x: 0, y: 0, z: 20 },
+    enemyLoadout: { right: [null, null, null, null], left: ['shield', null, null, null] },
+  });
+  t.enemy.intent.useLeft = true;
+  t.enemy.body.maxGauge = t.enemy.body.gauge = 1e6; // stays up for the whole test
+  t.run(2);
+  expect(t.brain.mode).toBe('engage');
+  expect(drawn(t.me)).toBe('blastShot');
+});
+
+test('AI keeps the straight shot against an open target at 20 m', async () => {
+  const t = await aiVsDummy({
+    loadout: { right: ['straightShot', 'blastShot', null, null], left: [null, null, null, null] },
+    enemyAt: { x: 0, y: 0, z: 20 },
+  });
+  t.enemy.body.maxGauge = t.enemy.body.gauge = 1e6;
+  t.run(2);
+  expect(t.brain.mode).toBe('engage');
+  expect(drawn(t.me)).toBe('straightShot');
+});
+
+test('AI picks the blast shot against a target standing 1 m in front of a wall', async () => {
+  const t = await aiVsDummy({
+    loadout: { right: ['straightShot', 'blastShot', null, null], left: [null, null, null, null] },
+    enemyAt: { x: 0, y: 0, z: 20 },
+    wallAtZ: 21.5,
+  });
+  t.enemy.body.maxGauge = t.enemy.body.gauge = 1e6;
+  t.run(2);
+  expect(t.brain.mode).toBe('engage');
+  expect(drawn(t.me)).toBe('blastShot');
+});

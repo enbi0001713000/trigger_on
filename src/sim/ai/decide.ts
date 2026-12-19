@@ -60,14 +60,26 @@ const BANDS: { gear: GearId; fits: (d: number) => boolean }[] = [
   { gear: 'throwDagger', fits: (d) => d >= 4 && d <= 25 },
   { gear: 'straightShot', fits: (d) => d <= 90 },
   { gear: 'homingShot', fits: (d) => d <= 80 },
+  { gear: 'blastShot', fits: (d) => d <= 60 },
 ];
 
-/** The hand and slot holding a gear that suits `dist`, preferring the right hand; null if none. */
+/**
+ * The hand and slot holding a gear that suits `dist`, preferring the right hand; null if none. `prefer` is tried
+ * first when it is held and the target is 10–50 m away.
+ */
 export function chooseGear(
   slots: Loadout,
   armOk: { right: boolean; left: boolean },
   dist: number,
+  prefer: GearId | null = null,
 ): { hand: Hand; slot: number } | null {
+  if (prefer && dist >= 10 && dist <= 50 && !(GEARS[prefer].twoHanded && !(armOk.right && armOk.left))) {
+    for (const hand of ['right', 'left'] as const) {
+      if (!armOk[hand]) continue;
+      const slot = slots[hand].indexOf(prefer);
+      if (slot >= 0) return { hand, slot };
+    }
+  }
   for (const band of BANDS) {
     if (!band.fits(dist)) continue;
     if (GEARS[band.gear].twoHanded && !(armOk.right && armOk.left)) continue;

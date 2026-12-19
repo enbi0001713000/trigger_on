@@ -38,6 +38,12 @@ const DASH_BEYOND = 30;
 const SHIELD_RECENT_SEC = 1.5;
 const SHIELD_GAUGE_RATIO = 0.6;
 const BLADE_SWING_DIST = 2.5;
+const BLAST_PROBES = [
+  [1, 0],
+  [-1, 0],
+  [0, 1],
+  [0, -1],
+] as const;
 /** Lob at an enemy seen this recently, this far away, for at most this long per sighting. */
 const LOB_MEMORY_SEC = 10;
 const LOB_MIN = 10;
@@ -292,7 +298,7 @@ export class Brain {
     const armOk = { right: armUsable(me.body, 'right'), left: armUsable(me.body, 'left') };
     const affordable = (g: GearId | null) => (g !== null && GEARS[g].cost < me.body.gauge ? g : null);
     const paid = { right: slots.right.map(affordable), left: slots.left.map(affordable) };
-    let pick = chooseGear(paid, armOk, dist);
+    let pick = chooseGear(paid, armOk, dist, this.blastWorthy(target) ? 'blastShot' : null);
     if (!pick || !this.worthFiring(slots[pick.hand][pick.slot]!, dist)) pick = this.bladeSlot(armOk) ?? pick;
     if (pick && me.hands[pick.hand].active !== pick.slot) {
       if (pick.hand === 'right') it.switchRight = pick.slot;
@@ -437,6 +443,16 @@ export class Brain {
     this.fireToggle = ready ? !this.fireToggle : false;
     if (pick.hand === 'right') it.useRight = this.fireToggle;
     else it.useLeft = this.fireToggle;
+  }
+
+  /** A blast suits a target behind a raised shield, or one with a wall within 2 m of its chest. */
+  private blastWorthy(target: Combatant): boolean {
+    if (this.ctx.shieldUp?.(target)) return true;
+    const c = target.chest;
+    for (const [dx, dz] of BLAST_PROBES) {
+      if (this.ctx.world.raycast(c, { x: c.x + dx * 2, y: c.y, z: c.z + dz * 2 }).hit) return true;
+    }
+    return false;
   }
 
   /** Holds fire where shots mostly miss, to save gauge (it is both health and ammunition). */

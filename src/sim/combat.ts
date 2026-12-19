@@ -3,7 +3,7 @@ import { raycastBody, segmentDisc } from '../core/hitGeometry';
 import { usableGear } from '../core/loadout';
 import type { Rng } from '../core/rng';
 import { forward, type Hand, type PartId, type Vec3 } from '../core/types';
-import { pelletDamage, splitPattern } from '../core/split';
+import { blastRadiusFor, pelletDamage, splitPattern } from '../core/split';
 import { GEARS, type GearId } from '../data/gears';
 import type { MatchRules } from '../data/rules';
 import type { Combatant } from './combatant';
@@ -40,6 +40,15 @@ export interface Projectile {
   gravity: number;
   /** Path length after which it vanishes. */
   range: number;
+  /** A blast pellet's radius, fixed when it is fired; absent for pellets that do not explode. */
+  blastR?: number;
+}
+
+/** A blast that went off: drawn by the view, pruned after BLAST_LIFE seconds. */
+export interface Blast {
+  pos: Vec3;
+  r: number;
+  time: number;
 }
 
 /** A shield disc. Task 9 supplies these. */
@@ -68,6 +77,9 @@ const BLADE_DELAY = 0.15;
 const BLADE_SHOULDER_Y = 1.45;
 const BLADE_HALF_ARC_RAYS = 3; // 7 rays in all
 const FLASH_LIFE = 0.3;
+const BLAST_LIFE = 0.4;
+/** A blast's centre sits this far back along the pellet's flight from what it struck, so a wall face hurts what is in front of it. */
+const BLAST_PULLBACK = 0.15;
 const DEG = Math.PI / 180;
 
 const add = (p: Vec3, q: Vec3): Vec3 => ({ x: p.x + q.x, y: p.y + q.y, z: p.z + q.z });
@@ -107,6 +119,7 @@ interface PendingSwing {
 export class CombatSystem {
   readonly projectiles: Projectile[] = [];
   readonly flashes: Flash[] = [];
+  readonly blasts: Blast[] = [];
   private nextId = 1;
   private swings: PendingSwing[] = [];
   /** Throwing dagger: when each hand's press began, keyed `id:hand`. */
@@ -208,6 +221,7 @@ export class CombatSystem {
     }
     for (let i = this.projectiles.length - 1; i >= 0; i--) if (!this.projectiles[i].alive) this.projectiles.splice(i, 1);
     for (let i = this.flashes.length - 1; i >= 0; i--) if (now - this.flashes[i].time > FLASH_LIFE) this.flashes.splice(i, 1);
+    for (let i = this.blasts.length - 1; i >= 0; i--) if (now - this.blasts[i].time > BLAST_LIFE) this.blasts.splice(i, 1);
   }
 
   /**
@@ -262,6 +276,7 @@ export class CombatSystem {
         damage: pelletDamage(def.damage, n),
         gravity: def.gravity,
         range: def.range,
+        ...(def.blastRadius > 0 ? { blastR: blastRadiusFor(def.blastRadius, n) } : {}),
       });
     }
   }
@@ -310,12 +325,37 @@ export class CombatSystem {
     if (hit) {
       p.alive = false;
       p.pos = lerp(from, to, hit.t);
-      this.resolveHit(p.owner, p.gear, hit, now, p.damage);
+      if (p.blastR !== undefined) this.explode(p, now, all);
+      else this.resolveHit(p.owner, p.gear, hit, now, p.damage);
       return;
     }
     p.pos = to;
     p.travelled += stepLen;
-    if (expire) p.alive = false;
+    if (expire) {
+      p.alive = false;
+      if (p.blastR !== undefined) this.explode(p, now, all);
+    }
+  }
+
+  /**
+   * A blast pellet goes off at `p.pos`. Every enemy of its shooter whose chest is within the radius, in clear
+   * line of the centre, takes the pellet's damage, down to half at the edge, to the torso: never vital or lethal,
+   * and never stopped by a shield.
+   */
+  private explode(p: Projectile, now: number, all: Combatant[]): void {
+    const r = p.blastR!;
+    const speed = len(p.vel);
+    const centre = speed > 1e-6 ? sub(p.pos, scale(p.vel, BLAST_PULLBACK / speed)) : p.pos;
+    this.blasts.push({ pos: centre, r, time: now });
+    const attacker = p.owner;
+    for (const e of all) {
+      if (e.isOut || e.team === attacker.team) continue;
+      const chest = e.chest;
+      const d = len(sub(chest, centre));
+      if (d > r || this.world.raycast(centre, chest).hit) continue;
+      const damage = p.damage * (1 - (0.5 * d) / r);
+      this.applyHitTo(e, attacker, { part: 'torso', vitalCore: false, damage, lethal: false, attackerId: attacker.id, attackerTeam: attacker.team }, now);
+    }
   }
 
   private fireSniper(c: Combatant, gear: GearId, eye: Vec3, now: number, all: Combatant[]): void {

@@ -13,7 +13,7 @@ import { ballisticPoints } from '../core/ballistics';
 import { usableGear } from '../core/loadout';
 import { GEARS, type GearId } from '../data/gears';
 import type { Combatant } from '../sim/combatant';
-import type { Flash } from '../sim/combat';
+import type { Blast, Flash } from '../sim/combat';
 import type { MatchSim } from '../sim/match';
 import { PAD_RADIUS } from '../sim/support';
 import { TEAM_COLORS } from './palette';
@@ -28,6 +28,9 @@ const SHOT_COLOR: Partial<Record<GearId, string>> = {
   throwDagger: '#e8fbff',
 };
 const BLADE_ARC_DEG = 50;
+const BLAST_COLOR = '#ff9a3c';
+/** Seconds a blast takes to grow and fade (the sim keeps it 0.4 s). */
+const BLAST_SEC = 0.35;
 /** A shot's streak: at most this long behind the ball, so it reads the same at any frame rate. */
 export const STREAK_MAX = 2.5;
 const UP = new Vector3(0, 1, 0);
@@ -47,6 +50,7 @@ export class EffectsView {
   private readonly shields = new Map<string, Mesh>();
   private readonly pads = new Map<number, Mesh>();
   private readonly mats = new Map<string, StandardMaterial>();
+  private readonly blasts = new Map<Blast, Mesh>();
   private aimLine: Mesh | null = null;
   private aimRing: Mesh | null = null;
   private landing: Vec3 | null = null;
@@ -61,6 +65,41 @@ export class EffectsView {
     this.updateFlashes();
     this.updateShields();
     this.updatePads();
+    this.updateBlasts();
+  }
+
+  blastCount(): number {
+    return this.blasts.size;
+  }
+
+  /** The drawn diameter and visibility of the i-th live blast (for tests). */
+  blastLook(i: number): { size: number; visibility: number } | null {
+    const m = [...this.blasts.values()][i];
+    return m ? { size: m.scaling.x, visibility: m.visibility } : null;
+  }
+
+  /** Each blast grows from 40% to its full reach while fading out over its life. */
+  private updateBlasts(): void {
+    const now = this.sim.time;
+    const current = new Set(this.sim.combat.blasts);
+    for (const b of current) {
+      if (this.blasts.has(b)) continue;
+      const m = CreateSphere('blast', { diameter: 1, segments: 10 }, this.scene);
+      m.material = this.glowMat('blast', BLAST_COLOR, 0.6);
+      m.isPickable = false;
+      m.position.set(b.pos.x, b.pos.y, b.pos.z);
+      this.blasts.set(b, m);
+    }
+    for (const [b, m] of this.blasts) {
+      if (!current.has(b)) {
+        m.dispose();
+        this.blasts.delete(b);
+        continue;
+      }
+      const k = Math.min(1, Math.max(0, (now - b.time) / BLAST_SEC));
+      m.scaling.setAll(2 * b.r * (0.4 + 0.6 * k));
+      m.visibility = 1 - k;
+    }
   }
 
   /**
