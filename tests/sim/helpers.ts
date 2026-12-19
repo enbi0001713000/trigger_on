@@ -18,7 +18,9 @@ import type { AiSkill } from '../../src/sim/ai/perception';
 import { AI_SKILLS, type Difficulty } from '../../src/data/difficulty';
 import { pickSpawnPoints } from '../../src/sim/spawn';
 import { MatchSim } from '../../src/sim/match';
-import { M1_TEAMS } from '../../src/data/teams';
+import type { Loadout } from '../../src/core/loadout';
+import { DEFAULT_BLUE, M1_TEAMS } from '../../src/data/teams';
+import { trainingTeams } from '../../src/data/training';
 import type { MatchRules } from '../../src/data/rules';
 import type { TeamId } from '../../src/core/types';
 import { GEARS } from '../../src/data/gears';
@@ -415,6 +417,26 @@ export async function makeMatch(opts: { seed: number; player?: string; rules?: M
     rules: opts.rules ?? DEFAULT_RULES,
     difficulty: opts.difficulty ?? 'hard',
   });
+}
+
+/** The training ground with blue-1 as the player (DEFAULT_BLUE[0] unless a loadout is given). */
+export async function makeTraining(loadout?: Loadout, rules: MatchRules = DEFAULT_RULES): Promise<MatchSim> {
+  const deps = await loadNodeDeps();
+  return MatchSim.create(newScene(), deps, {
+    seed: 1,
+    teams: trainingTeams(loadout ?? DEFAULT_BLUE[0]),
+    playerMemberId: 'blue-1',
+    playerAi: false,
+    rules,
+    difficulty: 'easy',
+    mode: 'training',
+  });
+}
+
+/** Runs the match for `sec` seconds at 60 Hz. */
+export function stepFor(m: MatchSim, sec: number): void {
+  const n = Math.round(sec * 60);
+  for (let i = 0; i < n; i++) m.tick(1 / 60);
 }
 
 /** A lethal head hit from someone on `byTeam`. The out itself is processed on the next tick. */
