@@ -3,6 +3,7 @@ import { raycastBody, segmentDisc } from '../core/hitGeometry';
 import { usableGear } from '../core/loadout';
 import type { Rng } from '../core/rng';
 import { forward, type Hand, type PartId, type Vec3 } from '../core/types';
+import { pelletDamage, splitPattern } from '../core/split';
 import { GEARS, type GearId } from '../data/gears';
 import type { MatchRules } from '../data/rules';
 import type { Combatant } from './combatant';
@@ -183,9 +184,8 @@ export class CombatSystem {
 
   private spawnPellets(c: Combatant, gear: GearId, eye: Vec3, all: Combatant[]): void {
     const def = GEARS[gear];
-    const s = def.spreadDeg * DEG;
-    // Diamond: right, left, up, down of the aim.
-    const offsets: [number, number][] = [[s, 0], [-s, 0], [0, s], [0, -s]];
+    const n = c.split;
+    const offsets = splitPattern(n, def.spreadDeg * DEG);
     const targetId = def.homingTurnDegPerSec > 0 ? this.lockTarget(c, eye, def.lockConeDeg, all) : null;
     for (const [dy, dp] of offsets) {
       const dir = forward(c.yaw + dy, c.pitch + dp);
@@ -198,7 +198,7 @@ export class CombatSystem {
         travelled: 0,
         targetId,
         alive: true,
-        damage: def.damage / offsets.length,
+        damage: pelletDamage(def.damage, n),
       });
     }
   }

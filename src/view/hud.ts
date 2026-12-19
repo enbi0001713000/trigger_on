@@ -178,7 +178,7 @@ export class Hud {
     for (const hand of HANDS) {
       const slot = c.hands[hand];
       const h = this.hands[hand];
-      setText(h.label, handText(hand, slot.slots[slot.active]));
+      setText(h.label, handText(hand, slot.slots[slot.active], c.split));
       const armLost = c.body.limbs[hand === 'right' ? 'armR' : 'armL'].lost;
       setClass(h.label, 'is-disabled', armLost);
       const switching = now < slot.switchingUntil;

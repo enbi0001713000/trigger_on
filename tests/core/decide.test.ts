@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { chooseGear, decide, type DecisionInput } from '../../src/sim/ai/decide';
+import { chooseGear, chooseSplit, decide, type DecisionInput } from '../../src/sim/ai/decide';
 import type { Loadout } from '../../src/core/loadout';
 import type { Order } from '../../src/core/types';
 
@@ -61,4 +61,11 @@ test('chooseGear skips lost arms and two-handed gear without both arms', () => {
 test('low gauge without recent damage keeps fighting', () => {
   expect(decide({ ...base, gaugeRatio: 0.2, underFire: false, visibleEnemies: [{ id: 'a', dist: 20 }] })).toEqual({ mode: 'engage', targetId: 'a' });
   expect(decide({ ...base, gaugeRatio: 0.2, underFire: true, visibleEnemies: [{ id: 'a', dist: 20 }] }).mode).toBe('retreat');
+});
+
+test('chooseSplit: 8 below 15 m, 4 in between, 1 beyond 50 m, 1 against a shield', () => {
+  expect(chooseSplit(10, false)).toBe(8);
+  expect(chooseSplit(30, false)).toBe(4);
+  expect(chooseSplit(60, false)).toBe(1);
+  expect(chooseSplit(10, true)).toBe(1);
 });

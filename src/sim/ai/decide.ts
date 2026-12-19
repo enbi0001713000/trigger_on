@@ -1,3 +1,4 @@
+import type { SplitCount } from '../../core/split';
 import type { Loadout } from '../../core/loadout';
 import type { Hand, Order, Vec3 } from '../../core/types';
 import { GEARS, type GearId } from '../../data/gears';
@@ -70,4 +71,11 @@ export function chooseGear(
     }
   }
   return null;
+}
+
+/** Pellets per volley for the AI: many up close, one far away or against a raised shield. */
+export function chooseSplit(dist: number, targetShielding: boolean): SplitCount {
+  if (targetShielding || dist > 50) return 1;
+  if (dist < 15) return 8;
+  return 4;
 }

@@ -2,6 +2,7 @@ import { Vector3 } from '@babylonjs/core/Maths/math.vector.js';
 import { CharacterSupportedState, PhysicsCharacterController } from '@babylonjs/core/Physics/v2/characterController.js';
 import { createBody, moveMultipliers, type BodyState } from '../core/body';
 import { createHands, type HandsState, type Loadout } from '../core/loadout';
+import { DEFAULT_SPLIT, type SplitCount } from '../core/split';
 import { emptyIntent, forward, right, type Intent, type Order, type TeamId, type Vec3 } from '../core/types';
 import type { MatchRules } from '../data/rules';
 import { GRAVITY_Y, LAYER_CHARACTER, LAYER_STATIC, type World } from './world';
@@ -42,6 +43,8 @@ export class Combatant {
   lastDamagedAt = -Infinity;
   /** Who dealt the latest damage (shield blocks included). */
   lastDamagedBy: string | null = null;
+  /** Pellets per shooter volley (set from the intent each tick). */
+  split: SplitCount = DEFAULT_SPLIT;
 
   private controller: PhysicsCharacterController | null;
   private vy = 0;

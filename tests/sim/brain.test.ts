@@ -111,3 +111,17 @@ test('a capped enemy keeps going without errors', async () => {
   expect(onPlayer(t)).toBe(1);
   expect(t.brains.some((b) => b.mode === 'watch')).toBe(true);
 }, 120000);
+
+test('AI splits its shots by distance: 8 pellets inside 15 m, 4 beyond', async () => {
+  const t = await cityDuelAI(1, 12);
+  const seen = new Set<number>();
+  for (let i = 0; i < 30; i++) {
+    t.run(0.1);
+    if (t.brain.mode !== 'engage') continue;
+    const d = Math.hypot(t.me.feet.x - t.enemy.feet.x, t.me.feet.z - t.enemy.feet.z);
+    if (Math.abs(d - 15) < 0.7) continue;
+    expect(t.me.split).toBe(d < 15 ? 8 : 4);
+    seen.add(t.me.split);
+  }
+  expect(seen.has(8)).toBe(true);
+}, 120000);

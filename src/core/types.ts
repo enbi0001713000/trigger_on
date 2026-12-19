@@ -1,3 +1,5 @@
+import { DEFAULT_SPLIT, type SplitCount } from './split';
+
 export interface Vec3 {
   x: number;
   y: number;
@@ -26,6 +28,8 @@ export interface Intent {
   useLeft: boolean;
   switchRight: number | null;
   switchLeft: number | null;
+  /** Pellets per shooter volley, for both hands. */
+  split: SplitCount;
 }
 
 export function emptyIntent(): Intent {
@@ -40,6 +44,7 @@ export function emptyIntent(): Intent {
     useLeft: false,
     switchRight: null,
     switchLeft: null,
+    split: DEFAULT_SPLIT,
   };
 }
 

@@ -6,7 +6,7 @@ import { GEARS, type GearId } from '../../data/gears';
 import type { Combatant } from '../combatant';
 import type { ShotEvent } from '../combat';
 import type { World } from '../world';
-import { chooseGear, decide, type Mode } from './decide';
+import { chooseGear, chooseSplit, decide, type Mode } from './decide';
 import { canSee, type AiSkill } from './perception';
 
 export interface BrainContext {
@@ -20,6 +20,8 @@ export interface BrainContext {
   playerId: string | null;
   /** Living AIs of other teams than the target's, engaging that target, other than `except`. */
   attackersOn: (targetId: string, except: Combatant) => number;
+  /** Whether a combatant holds a raised shield (picks one big pellet against it). */
+  shieldUp?: (c: Combatant) => boolean;
 }
 
 const DEG = Math.PI / 180;
@@ -274,6 +276,7 @@ export class Brain {
       else it.switchLeft = pick.slot;
     }
     const gear: GearId | null = pick ? slots[pick.hand][pick.slot] : null;
+    it.split = chooseSplit(dist, this.ctx.shieldUp?.(target) ?? false);
 
     // Aim at where the chest was one reaction time ago, plus this think's error.
     const chest = this.delayedChest(target, now);

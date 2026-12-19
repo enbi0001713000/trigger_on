@@ -239,6 +239,10 @@ export async function startMatch(canvas: HTMLCanvasElement, opts: MatchOptions):
       if (e.button === 0 || e.button === 2) input.mouseUp(e.button);
     });
     listen<MouseEvent>(canvas, 'contextmenu', (e) => e.preventDefault());
+    listen<WheelEvent>(canvas, 'wheel', (e) => {
+      e.preventDefault();
+      if (!paused) input.scrollWheel(e.deltaY);
+    });
   }
 
   return {

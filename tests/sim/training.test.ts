@@ -112,3 +112,12 @@ test('a round in flight at a respawning dummy does not throw and can hit the fre
   stepFor(sim, 0.5);
   expect(fresh.body.gauge).toBeLessThan(fresh.body.maxGauge);
 }, T);
+
+test("the player's split comes from the intent", async () => {
+  const sim = await makeTraining();
+  const p = sim.player()!;
+  expect(p.split).toBe(4);
+  sim.setPlayerIntent({ ...emptyIntent(), yaw: p.yaw, split: 8 });
+  sim.tick(1 / 60);
+  expect(p.split).toBe(8);
+}, T);

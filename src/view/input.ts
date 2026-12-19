@@ -1,4 +1,5 @@
 import { emptyIntent, type Hand, type Intent, type Order, type Vec3 } from '../core/types';
+import { DEFAULT_SPLIT, nextSplit, type SplitCount } from '../core/split';
 import type { Combatant } from '../sim/combatant';
 import type { World } from '../sim/world';
 import { clampPitch } from './camera';
@@ -36,6 +37,8 @@ export class InputState {
   private _scopeAvailable = false;
   /** Looking through the scope (right click while a two-handed gear is ready). */
   scoped = false;
+  /** Pellets per shooter volley; the mouse wheel changes it. */
+  split: SplitCount = DEFAULT_SPLIT;
 
   constructor(yaw = 0, pitch = 0) {
     this._yaw = yaw;
@@ -112,6 +115,12 @@ export class InputState {
     this.buttons.add(button);
   }
 
+  /** Wheel up (negative deltaY) splits into more pellets, wheel down into fewer. */
+  scrollWheel(deltaY: number): void {
+    if (deltaY === 0) return;
+    this.split = nextSplit(this.split, deltaY < 0 ? 1 : -1);
+  }
+
   mouseUp(button: 0 | 2): void {
     this.buttons.delete(button);
   }
@@ -159,6 +168,7 @@ export class InputState {
       useLeft: this.buttons.has(2),
       switchRight: this.pendingSwitch.right,
       switchLeft: this.pendingSwitch.left,
+      split: this.split,
     };
     this.pendingSwitch = { right: null, left: null };
     return intent;

@@ -149,6 +149,7 @@ export class MatchSim {
           skill: c.team === playerTeam ? AI_SKILLS.normal : AI_SKILLS[setup.difficulty],
           playerId: setup.playerMemberId,
           attackersOn: (id, except) => this.attackersOn(id, except),
+          shieldUp: (x) => this.support.shieldActive(x, this.time),
         }),
       );
     });

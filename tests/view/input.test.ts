@@ -11,6 +11,23 @@ describe('InputState', () => {
     expect(i.moveX).toBeCloseTo(Math.SQRT1_2);
   });
 
+  test('the wheel moves the split 4 → 8 and stops; down goes to 1 and stops', () => {
+    const s = new InputState();
+    expect(s.toIntent(0).split).toBe(4);
+    s.scrollWheel(-100);
+    expect(s.toIntent(0).split).toBe(8);
+    s.scrollWheel(-100);
+    expect(s.toIntent(0).split).toBe(8);
+    s.scrollWheel(100);
+    s.scrollWheel(100);
+    s.scrollWheel(100);
+    expect(s.toIntent(0).split).toBe(1);
+    s.scrollWheel(100);
+    expect(s.toIntent(0).split).toBe(1);
+    s.scrollWheel(0);
+    expect(s.toIntent(0).split).toBe(1);
+  });
+
   test('mouse moves yaw and clamps pitch', () => {
     const s = new InputState();
     s.mouseMove(400, -10000);

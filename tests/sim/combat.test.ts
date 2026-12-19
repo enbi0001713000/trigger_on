@@ -26,6 +26,42 @@ test('straight shot at 5m: 4 pellets x 8 on the torso, costs 6', async () => {
   expect(t.A.body.maxGauge - t.A.body.gauge).toBe(6);
 });
 
+test('straight shot split 1 at 5 m: one pellet of 38.4 on the torso', async () => {
+  const t = await duel({ dist: 5, A: ['straightShot'] });
+  t.A.split = 1;
+  t.aimAt(t.B, 1.05);
+  t.press('right');
+  t.run(0.5);
+  expect(t.B.body.maxGauge - t.B.body.gauge).toBeCloseTo(38.4);
+  expect(t.A.body.maxGauge - t.A.body.gauge).toBe(6);
+});
+
+test('split 8 at 5 m: up to eight pellets of 4', async () => {
+  const t = await duel({ dist: 5, A: ['straightShot'] });
+  t.A.split = 8;
+  t.aimAt(t.B, 1.05);
+  t.press('right');
+  t.run(0.02);
+  expect(t.combat.projectiles).toHaveLength(8);
+  expect(t.combat.projectiles.every((p) => p.damage === 4)).toBe(true);
+  t.run(0.5);
+  // The 8-pellet ring is wide enough that its top pellet can reach the chest core (x2, not lethal).
+  const dealt = t.B.body.maxGauge - t.B.body.gauge;
+  expect(dealt).toBeGreaterThan(0);
+  expect(dealt).toBeLessThanOrEqual(8 * 4 * 2);
+  expect(dealt % 4).toBe(0);
+});
+
+test('homing split 2: both pellets chase the same target', async () => {
+  const t = await duel({ dist: 25, A: ['homingShot'] });
+  t.A.split = 2;
+  t.aimAt(t.B, 1.3);
+  t.press('right');
+  t.run(0.02);
+  expect(t.combat.projectiles).toHaveLength(2);
+  expect(t.combat.projectiles.map((p) => p.targetId)).toEqual(['red-1', 'red-1']);
+});
+
 test('cooldown blocks a second shot within 0.6s', async () => {
   const t = await duel({ dist: 5, A: ['straightShot'] });
   t.aimAt(t.B, 1.05);

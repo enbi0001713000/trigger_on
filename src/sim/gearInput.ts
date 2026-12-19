@@ -25,6 +25,7 @@ export class GearInput {
     const uses: { c: Combatant; hand: Hand; pressed: boolean; held: boolean; isSupport: boolean }[] = [];
     for (const c of all) {
       if (c.isOut) continue;
+      c.split = c.intent.split;
       for (const hand of HANDS) {
         const sw = hand === 'right' ? c.intent.switchRight : c.intent.switchLeft;
         if (sw === -1) cycleSwitch(c.hands, hand, now, this.rules);
