@@ -1,3 +1,4 @@
+import type { Difficulty } from '../data/difficulty';
 import { Engine } from '@babylonjs/core/Engines/engine.js';
 import { Scene } from '@babylonjs/core/scene.js';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector.js';
@@ -27,6 +28,8 @@ const FADE_FAR = 1.8;
 export interface MatchOptions {
   seed: number;
   autoplay: boolean;
+  /** Enemy squads' AI strength. */
+  difficulty: Difficulty;
   timeLimit?: number;
   /** Overlay for the HUD and the pause screen. Without it the match runs bare (no HUD). */
   ui?: HTMLElement;
@@ -60,6 +63,7 @@ export async function startMatch(canvas: HTMLCanvasElement, opts: MatchOptions):
     teams: M1_TEAMS,
     playerMemberId: PLAYER_ID,
     playerAi: opts.autoplay,
+    difficulty: opts.difficulty,
     rules,
   });
 

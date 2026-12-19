@@ -8,6 +8,7 @@ describe('parseLaunchParams', () => {
       autoplay: true,
       test: true,
       timeLimit: 90,
+      difficulty: null,
     });
   });
 
@@ -22,5 +23,11 @@ describe('parseLaunchParams', () => {
     expect(p.seed).toBe(Math.floor(0.25 * 2 ** 31));
     expect(p.timeLimit).toBeUndefined();
     expect(p.autoplay).toBe(false);
+  });
+
+  test('reads a difficulty, ignoring unknown ones', () => {
+    expect(parseLaunchParams('?difficulty=hard').difficulty).toBe('hard');
+    expect(parseLaunchParams('?difficulty=x').difficulty).toBeNull();
+    expect(parseLaunchParams('').difficulty).toBeNull();
   });
 });

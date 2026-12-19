@@ -1,16 +1,23 @@
 import type { Combatant } from '../combatant';
 import type { World } from '../world';
 
-export const AI_SKILL_NORMAL = {
-  aimErrorDeg: 4,
-  reactionSec: 0.35,
-  thinkHz: 10,
-  viewDistance: 150,
-  fovDeg: 120,
-  hearRange: 80,
-  memorySec: 10,
-};
-export type AiSkill = typeof AI_SKILL_NORMAL;
+export interface AiSkill {
+  /** Largest aim error, degrees. */
+  aimErrorDeg: number;
+  /** Tracking one target narrows the aim error down to this fraction of it, no further. */
+  aimSettleFloor: number;
+  /** Seconds from spotting a target to the first shot; the aim also lags the target by this much. */
+  reactionSec: number;
+  /** Seconds an enemy must stay in sight before it counts as spotted. */
+  spotSec: number;
+  thinkHz: number;
+  viewDistance: number;
+  fovDeg: number;
+  hearRange: number;
+  memorySec: number;
+  /** Enemy AIs that may engage the player at once (Infinity: no cap). */
+  maxOnPlayer: number;
+}
 
 /** In range, inside the horizontal field of view of a's facing, and nothing static between a's eye and b's chest. */
 export function canSee(world: World, a: Combatant, b: Combatant, skill: AiSkill): boolean {

@@ -1,6 +1,8 @@
+import type { Difficulty } from './data/difficulty';
 import { startMatch, type MatchHandle } from './view/boot';
 import { parseLaunchParams } from './view/params';
 import { closeScreens, setStatus, showResult, showTitle } from './view/screens';
+import { browserStore, loadDifficulty, saveDifficulty } from './view/settings';
 import { TEXT } from './view/text';
 
 declare global {
@@ -13,6 +15,9 @@ declare global {
 const params = parseLaunchParams(location.search);
 /** Retries keep a seed given in the URL; otherwise each match gets a new one. */
 const fixedSeed = new URLSearchParams(location.search).has('seed');
+const store = browserStore();
+/** The URL's difficulty, else the last one started here, else やさしい. */
+let difficulty: Difficulty = params.difficulty ?? loadDifficulty(store) ?? 'easy';
 
 const app = document.getElementById('app')!;
 app.textContent = '';
@@ -35,7 +40,11 @@ function teardown(): void {
 
 function title(): void {
   teardown();
-  showTitle(ui, () => play(params.seed));
+  showTitle(ui, difficulty, (d) => {
+    difficulty = d;
+    saveDifficulty(store, d);
+    play(params.seed);
+  });
 }
 
 function play(seed: number): void {
@@ -52,6 +61,7 @@ function play(seed: number): void {
   startMatch(c, {
     seed,
     autoplay: params.autoplay,
+    difficulty,
     timeLimit: params.timeLimit,
     ui,
     onEnd: (result) =>

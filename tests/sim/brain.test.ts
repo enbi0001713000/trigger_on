@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
-import { cityDuelAI, cityTeam, dist2D } from './helpers';
+import { AI_SKILLS } from '../../src/data/difficulty';
+import { cityDuelAI, cityTeam, crowdAroundPlayer, dist2D } from './helpers';
 
 test('move order: reaches within 3m of the point in 20s', async () => {
   const t = await cityTeam(1);
@@ -27,4 +28,86 @@ test('regroup brings the team within 6m of the leader in 40s', async () => {
   t.members.forEach((m) => (m.order = { kind: 'regroup' }));
   t.run(40);
   for (const m of t.members) expect(dist2D(m.feet, t.leader.feet)).toBeLessThan(6);
+}, 120000);
+
+/** Hold position (a move order to where it stands) so the AI keeps facing the enemy instead of patrolling away. */
+const holdStill = (t: { me: { feet: { x: number; y: number; z: number }; order: unknown } }) => {
+  t.me.order = { kind: 'move', point: t.me.feet };
+};
+
+test('does not engage before the spot time, then engages', async () => {
+  const t = await cityDuelAI(1, 15, AI_SKILLS.easy);
+  holdStill(t);
+  t.run(0.5);
+  expect(t.brain.mode).not.toBe('engage');
+  t.run(0.6);
+  expect(t.brain.mode).toBe('engage');
+  expect(t.brain.targetId).toBe('red-1');
+}, 120000);
+
+test('losing sight resets the spot timer', async () => {
+  const t = await cityDuelAI(1, 15, AI_SKILLS.easy);
+  holdStill(t);
+  const back = t.enemy.feet;
+  t.run(0.5);
+  const me = t.me.feet;
+  t.enemy.teleport({ x: me.x + (me.x - back.x) * 1.3, y: back.y, z: me.z + (me.z - back.z) * 1.3 });
+  t.run(0.3);
+  expect(t.brain.spotted('red-1')).toBe(false);
+  t.enemy.teleport(back);
+  t.run(0.5);
+  expect(t.brain.mode).not.toBe('engage');
+  t.run(0.5);
+  expect(t.brain.mode).toBe('engage');
+}, 120000);
+
+test('easy aim stays wide after long tracking', async () => {
+  const t = await cityDuelAI(1, 15, AI_SKILLS.easy);
+  holdStill(t);
+  const max = (AI_SKILLS.easy.aimErrorDeg * Math.PI) / 180;
+  // Spotted at 0.8s; by 3s it has tracked the target for over 1.5s, so the error has settled to its floor.
+  t.run(3);
+  const samples: number[] = [];
+  for (let i = 0; i < 40; i++) {
+    t.run(0.1);
+    samples.push(Math.abs(t.brain.aimError.yaw));
+  }
+  for (const s of samples) expect(s).toBeLessThanOrEqual(max + 1e-9);
+  expect(Math.max(...samples)).toBeGreaterThan(0.35 * max);
+}, 120000);
+
+/** The crowd's AIs strafe and drift into each other's view after about 2 s (they are free-for-all enemies), so cap tests look at 1.5 s. */
+const onPlayer = (t: { brains: { mode: string; targetId: string | null }[] }) =>
+  t.brains.filter((b) => b.mode === 'engage' && b.targetId === 'blue-1').length;
+
+test('easy: one enemy engages the player, the others watch', async () => {
+  const t = await crowdAroundPlayer(AI_SKILLS.easy);
+  t.run(1.5);
+  expect(onPlayer(t)).toBe(1);
+  expect(t.brains.filter((b) => b.mode === 'watch' && b.targetId === 'blue-1').length).toBe(2);
+}, 120000);
+
+test('hard: no cap on enemies engaging the player', async () => {
+  const t = await crowdAroundPlayer(AI_SKILLS.hard);
+  t.run(1.5);
+  expect(onPlayer(t)).toBe(3);
+}, 120000);
+
+test('a capped enemy hit by the player engages it', async () => {
+  const t = await crowdAroundPlayer(AI_SKILLS.easy);
+  t.run(1.5);
+  const i = t.brains.findIndex((b) => b.mode === 'watch');
+  expect(i).toBeGreaterThanOrEqual(0);
+  t.enemies[i].lastDamagedBy = 'blue-1';
+  t.enemies[i].lastDamagedAt = t.time();
+  t.run(0.3);
+  expect(t.brains[i].mode).toBe('engage');
+  expect(t.brains[i].targetId).toBe('blue-1');
+}, 120000);
+
+test('a capped enemy keeps going without errors', async () => {
+  const t = await crowdAroundPlayer(AI_SKILLS.easy, 2);
+  expect(() => t.run(3)).not.toThrow();
+  expect(onPlayer(t)).toBe(1);
+  expect(t.brains.some((b) => b.mode === 'watch')).toBe(true);
 }, 120000);

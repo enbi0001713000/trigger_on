@@ -35,3 +35,19 @@ test('player knocked out switches to spectating', async ({ page }) => {
   });
   await expect(page.getByText('強制帰還しました ― 観戦中（Tabで切り替え）')).toBeVisible({ timeout: 10000 });
 });
+
+test('title: choose a difficulty, remembered, used by the match', async ({ page }) => {
+  await page.goto('/?seed=3&test=1');
+  const easy = page.getByRole('button', { name: 'やさしい' });
+  const hard = page.getByRole('button', { name: 'つよい' });
+  await expect(page.getByRole('group', { name: '難易度' })).toBeVisible();
+  await expect(easy).toHaveAttribute('aria-pressed', 'true');
+  await hard.click();
+  await expect(hard).toHaveAttribute('aria-pressed', 'true');
+  await expect(easy).toHaveAttribute('aria-pressed', 'false');
+  await page.getByRole('button', { name: '試合開始' }).click();
+  await page.waitForFunction(() => (window as any).__game?.sim, null, { timeout: 60000 });
+  expect(await page.evaluate(() => (window as any).__game.sim.setup.difficulty)).toBe('hard');
+  await page.goto('/?seed=3&test=1');
+  await expect(page.getByRole('button', { name: 'つよい' })).toHaveAttribute('aria-pressed', 'true');
+});

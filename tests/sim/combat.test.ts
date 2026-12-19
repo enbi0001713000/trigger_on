@@ -94,3 +94,20 @@ test('every shot emits a ShotEvent', async () => {
   t.run(0.1);
   expect(t.shots).toHaveLength(1);
 });
+
+test('damage and shield blocks record the attacker', async () => {
+  const hit = await duel({ dist: 5, A: ['straightShot'] });
+  hit.aimAt(hit.B, 1.05);
+  hit.press('right');
+  hit.run(0.5);
+  expect(hit.B.lastDamagedBy).toBe(hit.A.id);
+
+  const blocked = await duel({ dist: 60, A: ['sniperRifle'], B: [null], BLeft: ['shield'] });
+  blocked.B.intent.useLeft = true;
+  blocked.faceEachOther();
+  blocked.aimAt(blocked.B, 1.62);
+  blocked.press('right');
+  blocked.run(0.05);
+  expect(blocked.B.body.gauge).toBeLessThan(blocked.B.body.maxGauge);
+  expect(blocked.B.lastDamagedBy).toBe(blocked.A.id);
+});

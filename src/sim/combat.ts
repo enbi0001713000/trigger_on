@@ -159,6 +159,7 @@ export class CombatSystem {
     const base = { part: 'torso' as const, vitalCore: false, lethal: false, attackerId: attacker.id, attackerTeam: attacker.team };
     if (absorbed > 0) {
       owner.lastDamagedAt = now;
+      owner.lastDamagedBy = attacker.id;
       this.hooks.onDamage({
         victim: owner,
         attacker,
@@ -173,6 +174,7 @@ export class CombatSystem {
   applyHitTo(victim: Combatant, attacker: Combatant, hit: Hit, now: number): void {
     if (victim.isOut) return;
     victim.lastDamagedAt = now;
+    victim.lastDamagedBy = attacker.id;
     const outcome = applyHit(victim.body, hit, this.rules);
     this.hooks.onDamage({ victim, attacker, hit, outcome, time: now });
   }
