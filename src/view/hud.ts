@@ -4,7 +4,7 @@ import type { MatchEvent, MatchSim } from '../sim/match';
 import { GEARS } from '../data/gears';
 import type { CommandChoice } from './input';
 import { TEAM_COLORS } from './palette';
-import { TEXT, coreText, feedText, handText, remainingText } from './text';
+import { TEXT, coreText, feedText, handText, hitText, remainingText } from './text';
 import './hud.css';
 
 const FEED_SEC = 5;
@@ -61,12 +61,17 @@ export class Hud {
   private readonly off: () => void;
   private focus: Combatant;
   private feedDirty = true;
+  private readonly lastHit: HTMLDivElement;
+  private readonly training: boolean;
 
   constructor(
     root: HTMLElement,
     private readonly sim: MatchSim,
+    opts: { training?: boolean } = {},
   ) {
+    this.training = opts.training ?? false;
     this.box = el('div', 'hud', root);
+    setClass(this.box, 'is-training', this.training);
     const top = el('div', 'hud-top', this.box);
     this.timer = el('div', 'hud-timer', top);
     this.score = el('ol', 'hud-score', top);
@@ -79,6 +84,7 @@ export class Hud {
       this.scoreRows.set(t.id, { row, total });
     }
     this.feed = el('ol', 'hud-feed', this.box);
+    this.lastHit = el('div', 'hud-lasthit', this.box);
     el('div', 'hud-crosshair', this.box);
     el('div', 'hud-scope', this.box);
 
@@ -208,6 +214,13 @@ export class Hud {
   }
 
   private onEvent(ev: MatchEvent): void {
+    if (ev.type === 'damage') {
+      const { e } = ev;
+      if (this.training && e.attacker === this.sim.player() && e.victim !== e.attacker) {
+        setText(this.lastHit, hitText(e.victim.member.name, e.hit.part, e.outcome.gaugeDamage, e.outcome.becameOut));
+      }
+      return;
+    }
     if (ev.type !== 'out') return;
     const team = ev.credited ? (this.sim.setup.teams.find((t) => t.id === ev.credited)?.name ?? null) : null;
     this.feedItems.push({ text: feedText(ev.victim.member.name, team), until: ev.time + FEED_SEC });

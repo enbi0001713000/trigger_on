@@ -1,11 +1,23 @@
 import type { EndReason } from '../core/matchFlow';
-import type { Hand } from '../core/types';
+import type { Hand, PartId } from '../core/types';
 import { GEARS, type GearId } from '../data/gears';
 
 /** Every fixed string the screens show (M1 plan, Task 15). */
 export const TEXT = {
   title: '部隊ランク戦（仮）',
   start: '試合開始',
+  training: '訓練場',
+  loadout: '装備編集',
+  loadoutNote: 'AIの仲間はワイヤーを使いません。各メンバーに1つ以上、同じ手に同じギアは1つまで。',
+  right: '右手',
+  left: '左手',
+  save: '決定',
+  back: '戻る',
+  presetSave: '保存',
+  presetLoad: '読み込み',
+  presetEmpty: '（空）',
+  resumeTraining: '続ける',
+  pick: 'ギアを選ぶ',
   difficulty: '難易度',
   controls: 'WASD 移動 / Space ジャンプ / Shift ダッシュ / 左クリック 右手 / 右クリック 左手 / E・Q 切り替え / C 指示 / Esc 一時停止',
   clickToPlay: 'クリックで開始（Esc で一時停止）',
@@ -34,6 +46,13 @@ export function coreText(gauge: number, max: number): string {
 
 export function handText(hand: Hand, gear: GearId | null): string {
   return `${hand === 'right' ? '右手' : '左手'}: ${gear ? GEARS[gear].name : '―'}`;
+}
+
+const PART_LABEL: Record<PartId, string> = { head: '頭', torso: '胴', armL: '左腕', armR: '右腕', legL: '左脚', legR: '右脚' };
+
+/** The training ground's line for the player's latest hit. */
+export function hitText(name: string, part: PartId, damage: number, out = false): string {
+  return `最後の命中: ${name} ${PART_LABEL[part]} ${out ? '強制帰還' : Math.round(damage)}`;
 }
 
 export function feedText(memberName: string, creditedTeamName: string | null): string {

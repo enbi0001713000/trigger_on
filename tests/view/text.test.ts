@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { coreText, feedText, handText, remainingText, resultHeading } from '../../src/view/text';
+import { coreText, feedText, handText, hitText, remainingText, resultHeading } from '../../src/view/text';
 
 describe('screen text', () => {
   test('remaining time counts down in mm:ss, rounding up', () => {
@@ -30,5 +30,13 @@ describe('screen text', () => {
     expect(resultHeading('timeUp')).toBe('試合終了（時間切れ）');
     expect(resultHeading('lastTeam')).toBe('試合終了（残り1部隊）');
     expect(resultHeading('noTeams')).toBe('試合終了（全部隊脱落）');
+  });
+
+  test('training last-hit line: who, which part, how much', () => {
+    expect(hitText('標的1', 'torso', 30)).toBe('最後の命中: 標的1 胴 30');
+    expect(hitText('標的3', 'head', 38.4)).toBe('最後の命中: 標的3 頭 38');
+    expect(hitText('標的2', 'armL', 8)).toBe('最後の命中: 標的2 左腕 8');
+    expect(hitText('標的2', 'legR', 4)).toBe('最後の命中: 標的2 右脚 4');
+    expect(hitText('標的4', 'head', 0, true)).toBe('最後の命中: 標的4 頭 強制帰還');
   });
 });

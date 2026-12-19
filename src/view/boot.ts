@@ -5,6 +5,7 @@ import { Vector3 } from '@babylonjs/core/Maths/math.vector.js';
 import { twoHandedActive } from '../core/loadout';
 import { DEFAULT_RULES } from '../data/rules';
 import { squadTeams } from '../data/teams';
+import { trainingTeams } from '../data/training';
 import type { Loadout } from '../core/loadout';
 import type { Combatant } from '../sim/combatant';
 import { MatchSim, type MatchResult } from '../sim/match';
@@ -40,6 +41,10 @@ export interface MatchOptions {
   onEnd?: (result: MatchResult) => void;
   /** 「タイトルへ」 on the pause screen. */
   onQuit?: () => void;
+  /** 'training': the training ground with 青-1 (blue[0]) alone. Default 'match'. */
+  mode?: 'match' | 'training';
+  /** Training: 「装備編集」 on the pause screen. */
+  onLoadout?: () => void;
 }
 
 export interface MatchHandle {
@@ -61,31 +66,33 @@ export async function startMatch(canvas: HTMLCanvasElement, opts: MatchOptions):
 
   const deps = await loadBrowserDeps();
   const rules = opts.timeLimit ? { ...DEFAULT_RULES, timeLimit: opts.timeLimit } : DEFAULT_RULES;
+  const training = opts.mode === 'training';
   const sim = await MatchSim.create(scene, deps, {
     seed: opts.seed,
-    teams: squadTeams(opts.blue),
+    teams: training ? trainingTeams(opts.blue[0]) : squadTeams(opts.blue),
     playerMemberId: PLAYER_ID,
-    playerAi: opts.autoplay,
+    playerAi: opts.autoplay && !training,
     difficulty: opts.difficulty,
     rules,
+    mode: opts.mode ?? 'match',
   });
 
-  applyToonStyle(scene, [...sim.statics.visuals, ...addStreets(scene, sim.statics.halfSize)]);
+  applyToonStyle(scene, training ? sim.statics.visuals : [...sim.statics.visuals, ...addStreets(scene, sim.statics.halfSize)]);
   const avatars = new Map(sim.combatants.map((c) => [c, new AvatarView(scene, c, () => sim.time)] as const));
   const effects = new EffectsView(scene, sim);
   const camera = new ShoulderCamera(scene, sim.world);
   const player = sim.player()!;
   const ui = opts.ui ?? null;
-  const hud = ui ? new Hud(ui, sim) : null;
+  const hud = ui ? new Hud(ui, sim, { training }) : null;
 
-  const input = opts.autoplay ? null : new InputState(player.yaw, player.pitch);
+  const input = opts.autoplay && !training ? null : new InputState(player.yaw, player.pitch);
   const teammates = sim.combatants.filter((c) => c.team === player.team && c !== player);
   const locked = () => document.pointerLockElement === canvas;
   const clock = () => performance.now() / 1000;
 
   // --- Pause -------------------------------------------------------------------------------
   // A played match waits for a click unless the title's click already locked the pointer.
-  let paused = !opts.autoplay && !locked();
+  let paused = !!input && !locked();
   /** Paused only until the first click on the game (no pause screen). */
   let waitingForClick = paused;
   let disposed = false;
@@ -109,7 +116,7 @@ export async function startMatch(canvas: HTMLCanvasElement, opts: MatchOptions):
     if (locked()) document.exitPointerLock();
     if (sim.result || disposed || paused) return;
     setPaused(true);
-    if (ui && !waitingForClick) showPause(ui, resume, () => opts.onQuit?.());
+    if (ui && !waitingForClick) showPause(ui, resume, () => opts.onQuit?.(), training ? () => opts.onLoadout?.() : undefined);
   };
   if (ui && waitingForClick) setStatus(ui, TEXT.clickToPlay);
 
@@ -163,6 +170,16 @@ export async function startMatch(canvas: HTMLCanvasElement, opts: MatchOptions):
   };
 
   sim.on((ev) => {
+    if (ev.type === 'respawn') {
+      // Training: a dummy came back as a fresh combatant; give it a fresh figure.
+      const old = avatars.get(ev.old);
+      if (old === faded) faded = null;
+      old?.dispose();
+      avatars.delete(ev.old);
+      avatars.set(ev.fresh, new AvatarView(scene, ev.fresh, () => sim.time));
+      if (watched === ev.old) watched = ev.fresh;
+      return;
+    }
     if (ev.type !== 'end') return;
     input?.clear();
     if (locked()) document.exitPointerLock();

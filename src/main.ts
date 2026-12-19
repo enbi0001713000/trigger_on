@@ -2,7 +2,8 @@ import type { Difficulty } from './data/difficulty';
 import { startMatch, type MatchHandle } from './view/boot';
 import { parseLaunchParams } from './view/params';
 import { closeScreens, setStatus, showResult, showTitle } from './view/screens';
-import { browserStore, loadDifficulty, loadSquad, saveDifficulty } from './view/settings';
+import { browserStore, loadDifficulty, loadPresets, loadSquad, saveDifficulty, savePreset, saveSquad } from './view/settings';
+import { showLoadout } from './view/loadoutScreen';
 import { DEFAULT_BLUE } from './data/teams';
 import type { Loadout } from './core/loadout';
 import { TEXT } from './view/text';
@@ -42,16 +43,47 @@ function teardown(): void {
   setStatus(ui, '');
 }
 
+function choose(d: Difficulty): void {
+  difficulty = d;
+  saveDifficulty(store, d);
+}
+
 function title(): void {
   teardown();
-  showTitle(ui, difficulty, (d) => {
-    difficulty = d;
-    saveDifficulty(store, d);
-    play(params.seed);
+  showTitle(
+    ui,
+    difficulty,
+    (d) => {
+      choose(d);
+      play(params.seed);
+    },
+    {
+      onTraining: (d) => {
+        choose(d);
+        play(params.seed, 'training');
+      },
+      onLoadout: (d) => {
+        choose(d);
+        loadout(title);
+      },
+    },
+  );
+}
+
+/** 装備編集; `back` runs after 決定 or 戻る. */
+function loadout(back: () => void): void {
+  teardown();
+  showLoadout(ui, squad, loadPresets(store), {
+    save: (next) => {
+      squad = next;
+      saveSquad(store, next);
+    },
+    savePreset: (i, next) => savePreset(store, i, next),
+    back,
   });
 }
 
-function play(seed: number): void {
+function play(seed: number, mode: 'match' | 'training' = 'match'): void {
   teardown();
   const c = document.createElement('canvas');
   c.className = 'game';
@@ -67,6 +99,8 @@ function play(seed: number): void {
     autoplay: params.autoplay,
     difficulty,
     blue: squad,
+    mode,
+    onLoadout: () => loadout(() => play(seed, 'training')),
     timeLimit: params.timeLimit,
     ui,
     onEnd: (result) =>
