@@ -8,7 +8,7 @@ describe('EffectsView', () => {
     const fx = new EffectsView(sim.world.scene, sim);
     const [a] = sim.combatants;
     sim.combat.projectiles.push({
-      id: 1, owner: a, gear: 'straightShot', pos: a.chest, vel: { x: 0, y: 0, z: 30 }, travelled: 0, targetId: null, alive: true,
+      id: 1, owner: a, gear: 'straightShot', pos: a.chest, vel: { x: 0, y: 0, z: 30 }, travelled: 0, targetId: null, alive: true, damage: 8,
     });
     sim.combat.flashes.push({ from: a.eye, to: { x: a.eye.x, y: a.eye.y, z: a.eye.z + 50 }, time: sim.time, gear: 'sniperRifle' });
     sim.support.pads.push({ id: 1, team: a.team, pos: a.feet, expiresAt: sim.time + 10 });

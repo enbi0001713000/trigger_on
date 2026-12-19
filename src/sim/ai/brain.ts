@@ -47,20 +47,36 @@ const RETALIATE_SEC = 3;
 /** Distance to keep from the target with each ranged gear [near, far]. */
 const SPACING: Record<GearId, [number, number]> = {
   blade: [0, 0],
+  lance: [0, 0],
+  throwDagger: [8, 20],
   straightShot: [15, 35],
   homingShot: [25, 50],
+  arcShot: [20, 50],
+  blastShot: [15, 40],
   sniperRifle: [60, Infinity],
+  fastSniper: [60, Infinity],
+  heavySniper: [60, Infinity],
   shield: [25, 50],
   jumpPad: [25, 50],
+  wire: [25, 50],
+  cloak: [25, 50],
 };
 /** Beyond this, a shot is mostly wasted gauge. */
 const FIRE_MAX: Record<GearId, number> = {
   blade: BLADE_SWING_DIST,
+  lance: 4.5,
+  throwDagger: 25,
   straightShot: 35,
   homingShot: 55,
+  arcShot: 70,
+  blastShot: 50,
   sniperRifle: Infinity,
+  fastSniper: Infinity,
+  heavySniper: Infinity,
   shield: 0,
   jumpPad: 0,
+  wire: 0,
+  cloak: 0,
 };
 
 const d2 = (a: Vec3, b: Vec3) => Math.hypot(a.x - b.x, a.z - b.z);

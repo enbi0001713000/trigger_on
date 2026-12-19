@@ -1,6 +1,6 @@
 import type { Hand } from './types';
 import { armUsable, type BodyState } from './body';
-import { GEARS, type GearId } from '../data/gears';
+import { GEARS, isGearId, type GearId } from '../data/gears';
 import type { MatchRules } from '../data/rules';
 
 /** Four slots per hand. */
@@ -77,4 +77,22 @@ export function usableGear(hands: HandsState, hand: Hand, body: BodyState, now: 
   const holder = twoHandedActive(hands, body, now);
   if (holder !== null && holder !== hand) return null;
   return g;
+}
+
+export const SLOTS_PER_HAND = 4;
+
+/** Null when the loadout follows the rules, otherwise the reason in Japanese. */
+export function validateLoadout(l: Loadout): string | null {
+  if (!l || typeof l !== 'object') return '不明なギアがあります';
+  let count = 0;
+  for (const hand of [l.right, l.left]) {
+    if (!Array.isArray(hand) || hand.length !== SLOTS_PER_HAND) return '不明なギアがあります';
+    for (const g of hand) if (g !== null && !isGearId(g)) return '不明なギアがあります';
+  }
+  for (const hand of [l.right, l.left]) {
+    const ids = hand.filter((g): g is GearId => g !== null);
+    if (new Set(ids).size !== ids.length) return '同じ手に同じギアは1つまでです';
+    count += ids.length;
+  }
+  return count === 0 ? 'ギアを1つ以上入れてください' : null;
 }

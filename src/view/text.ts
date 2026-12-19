@@ -43,3 +43,21 @@ export function feedText(memberName: string, creditedTeamName: string | null): s
 export function resultHeading(reason: EndReason): string {
   return { timeUp: '試合終了（時間切れ）', lastTeam: '試合終了（残り1部隊）', noTeams: '試合終了（全部隊脱落）' }[reason];
 }
+
+/** One line per gear for the loadout screen (parent spec §7.3). */
+export const GEAR_BLURB: Record<GearId, string> = {
+  blade: '標準の剣。攻防のバランス型。致命',
+  lance: '間合いが長い突き。突いた後は少し遅くなる。致命',
+  throwDagger: '短く押すと斬る。長押しで投げる（2本、3秒で戻る）',
+  straightShot: '速く真っすぐ飛ぶ基本弾',
+  homingShot: '狙った相手を追う。遅く威力低め',
+  arcShot: '山なりに飛び、遮蔽物の裏を狙える',
+  blastShot: '着弾で爆発する範囲攻撃。シールドに強い',
+  sniperRifle: '威力・弾速・連射のバランス型。致命',
+  fastSniper: '弾速が非常に速いが威力は低め',
+  heavySniper: '溜め撃ち。威力が高くシールドを貫く。致命',
+  shield: '前方に防壁を張る。受けたダメージ分ゲージを消費',
+  jumpPad: '足場を置いて大跳躍。仲間も使える',
+  wire: '2点間に張って、足場・移動経路にする（AIの仲間は使いません）',
+  cloak: '目視で見えにくくなる。消費が大きく、攻撃すると解ける',
+};

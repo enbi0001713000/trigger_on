@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import { DEFAULT_RULES } from '../../src/data/rules';
 import { GEARS } from '../../src/data/gears';
 import { createBody } from '../../src/core/body';
-import { createHands, cycleSwitch, requestSwitch, twoHandedActive, usableGear, type Loadout } from '../../src/core/loadout';
+import { createHands, cycleSwitch, requestSwitch, twoHandedActive, usableGear, validateLoadout, type Loadout } from '../../src/core/loadout';
 
 const R = DEFAULT_RULES;
 const L: Loadout = { right: ['blade', 'straightShot', null, null], left: ['shield', 'jumpPad', null, null] };
@@ -60,6 +60,36 @@ test('every gear in the table has sane values', () => {
     expect(g.cost).toBeGreaterThanOrEqual(0);
     expect(g.cooldown).toBeGreaterThanOrEqual(0);
     expect(g.name.length).toBeGreaterThan(0);
+    if (g.kind === 'shooter' || g.kind === 'sniper') {
+      expect(g.damage).toBeGreaterThan(0);
+      expect(g.projectileSpeed).toBeGreaterThan(0);
+      expect(g.range).toBeGreaterThan(0);
+    }
+    if (g.kind === 'melee') {
+      expect(g.damage).toBeGreaterThan(0);
+      expect(g.range).toBeGreaterThan(0);
+      expect(g.arcDeg).toBeGreaterThan(0);
+    }
   }
   expect(GEARS.sniperRifle.twoHanded).toBe(true);
+});
+
+test('validateLoadout accepts a normal loadout and the same gear in both hands', () => {
+  expect(validateLoadout(L)).toBe(null);
+  expect(validateLoadout({ right: ['shield', null, null, null], left: ['shield', null, null, null] })).toBe(null);
+});
+
+test('validateLoadout refuses an empty loadout', () => {
+  expect(validateLoadout({ right: [null, null, null, null], left: [null, null, null, null] })).toBe('ギアを1つ以上入れてください');
+});
+
+test('validateLoadout refuses the same gear twice in one hand', () => {
+  expect(validateLoadout({ right: ['blade', null, 'blade', null], left: [null, null, null, null] })).toBe('同じ手に同じギアは1つまでです');
+});
+
+test('validateLoadout refuses an unknown id or a hand without 4 slots', () => {
+  const unknown = { right: ['laser', null, null, null], left: [null, null, null, null] } as unknown as Loadout;
+  expect(validateLoadout(unknown)).toBe('不明なギアがあります');
+  expect(validateLoadout({ right: ['blade', null, null], left: [null, null, null, null] })).toBe('不明なギアがあります');
+  expect(validateLoadout({ right: ['blade', null, null, null] } as unknown as Loadout)).toBe('不明なギアがあります');
 });

@@ -33,6 +33,8 @@ export interface Projectile {
   travelled: number;
   targetId: string | null;
   alive: boolean;
+  /** Damage of this one pellet or round, fixed when it is fired. */
+  damage: number;
 }
 
 /** A shield disc. Task 9 supplies these. */
@@ -183,8 +185,7 @@ export class CombatSystem {
     const def = GEARS[gear];
     const s = def.spreadDeg * DEG;
     // Diamond: right, left, up, down of the aim.
-    const offsets: [number, number][] =
-      def.pellets === 4 ? [[s, 0], [-s, 0], [0, s], [0, -s]] : Array.from({ length: def.pellets }, () => [0, 0]);
+    const offsets: [number, number][] = [[s, 0], [-s, 0], [0, s], [0, -s]];
     const targetId = def.homingTurnDegPerSec > 0 ? this.lockTarget(c, eye, def.lockConeDeg, all) : null;
     for (const [dy, dp] of offsets) {
       const dir = forward(c.yaw + dy, c.pitch + dp);
@@ -197,6 +198,7 @@ export class CombatSystem {
         travelled: 0,
         targetId,
         alive: true,
+        damage: def.damage / offsets.length,
       });
     }
   }
@@ -244,7 +246,7 @@ export class CombatSystem {
     if (hit) {
       p.alive = false;
       p.pos = lerp(from, to, hit.t);
-      this.resolveHit(p.owner, p.gear, hit, now);
+      this.resolveHit(p.owner, p.gear, hit, now, p.damage);
       return;
     }
     p.pos = to;
@@ -318,17 +320,17 @@ export class CombatSystem {
     return best;
   }
 
-  private resolveHit(attacker: Combatant, gear: GearId, hit: SegmentHit, now: number): void {
+  private resolveHit(attacker: Combatant, gear: GearId, hit: SegmentHit, now: number, damage = GEARS[gear].damage): void {
     const def = GEARS[gear];
     if (hit.kind === 'terrain') return;
     if (hit.kind === 'blocker') {
-      this.hitShield(hit.blocker, attacker, def.damage, now);
+      this.hitShield(hit.blocker, attacker, damage, now);
       return;
     }
     this.applyHitTo(
       hit.victim,
       attacker,
-      { part: hit.part, vitalCore: hit.vitalCore, damage: def.damage, lethal: def.lethal, attackerId: attacker.id, attackerTeam: attacker.team },
+      { part: hit.part, vitalCore: hit.vitalCore, damage, lethal: def.lethal, attackerId: attacker.id, attackerTeam: attacker.team },
       now,
     );
   }
