@@ -10,7 +10,7 @@ describe('EffectsView', () => {
     sim.combat.projectiles.push({
       id: 1, owner: a, gear: 'straightShot', pos: a.chest, vel: { x: 0, y: 0, z: 30 }, travelled: 0, targetId: null, alive: true, damage: 8, gravity: 0, range: 90,
     });
-    sim.combat.flashes.push({ from: a.eye, to: { x: a.eye.x, y: a.eye.y, z: a.eye.z + 50 }, time: sim.time, gear: 'sniperRifle' });
+    sim.combat.flashes.push({ from: a.eye, to: { x: a.eye.x, y: a.eye.y, z: a.eye.z + 4 }, time: sim.time, gear: 'lance' });
     sim.support.pads.push({ id: 1, team: a.team, pos: a.feet, expiresAt: sim.time + 10 });
     sim.support.handleUse(a, 'left', false, true, sim.time); // blue-1 holds the shield in the left hand
     fx.update();
@@ -26,6 +26,19 @@ describe('EffectsView', () => {
     sim.time += 0.2; // past the flash's 0.15s
     fx.update();
     expect(fx.counts()).toEqual({ projectiles: 0, flashes: 0, shields: 0, pads: 0 });
+  });
+});
+
+describe('sniper tracer', () => {
+  test('a sniper round draws a 3 m tracer behind it', async () => {
+    const sim = await makeMatch({ seed: 3 });
+    const fx = new EffectsView(sim.world.scene, sim);
+    const [a] = sim.combatants;
+    sim.combat.projectiles.push({
+      id: 7, owner: a, gear: 'sniperRifle', pos: a.chest, vel: { x: 0, y: 0, z: 400 }, travelled: 40, targetId: null, alive: true, damage: 60, gravity: 0, range: 400,
+    });
+    fx.update();
+    expect(fx.streakLength(7)).toBeCloseTo(3, 3);
   });
 });
 

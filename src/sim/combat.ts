@@ -42,6 +42,8 @@ export interface Projectile {
   range: number;
   /** A blast pellet's radius, fixed when it is fired; absent for pellets that do not explode. */
   blastR?: number;
+  /** Flies through shields (the heavy rifle's round). */
+  pierce?: boolean;
 }
 
 /** A blast that went off: drawn by the view, pruned after BLAST_LIFE seconds. */
@@ -126,6 +128,8 @@ export class CombatSystem {
   private readonly pressAt = new Map<string, number>();
   /** Throwing dagger: when each thrown dagger comes back, keyed `id:hand`. */
   private readonly returns = new Map<string, number[]>();
+  /** When each id:hand started charging a heavy rifle. */
+  private readonly charges = new Map<string, number>();
 
   constructor(
     private readonly world: World,
@@ -142,11 +146,17 @@ export class CombatSystem {
   handleUse(c: Combatant, hand: Hand, pressed: boolean, _held: boolean, now: number, all: Combatant[], released = false): void {
     if (c.isOut) return;
     const gear = usableGear(c.hands, hand, c.body, now);
+    const key = `${c.id}:${hand}`;
+    if (!gear || GEARS[gear].chargeSec <= 0) this.charges.delete(key);
     if (!gear) return;
     const def = GEARS[gear];
     if (def.kind === 'support') return;
     if (gear === 'throwDagger') {
       this.handleDagger(c, hand, pressed, released, now);
+      return;
+    }
+    if (def.chargeSec > 0) {
+      this.handleCharge(c, hand, gear, pressed, released, now);
       return;
     }
     if (!pressed) return;
@@ -163,8 +173,55 @@ export class CombatSystem {
     } else if (def.kind === 'shooter') {
       this.spawnPellets(c, gear, eye, all);
     } else if (def.kind === 'sniper') {
-      this.fireSniper(c, gear, eye, now, all);
+      this.spawnRound(c, gear, eye, def.damage);
     }
+  }
+
+  /**
+   * A charged gear (the heavy rifle): the press starts a charge when the hand is off cooldown, and the release
+   * fires if the gauge pays. Under half a charge the round does half damage.
+   */
+  private handleCharge(c: Combatant, hand: Hand, gear: GearId, pressed: boolean, released: boolean, now: number): void {
+    const def = GEARS[gear];
+    const key = `${c.id}:${hand}`;
+    const slot = c.hands[hand];
+    if (pressed && now >= slot.readyAt) this.charges.set(key, now);
+    if (!released) return;
+    const start = this.charges.get(key);
+    this.charges.delete(key);
+    if (start === undefined || !spendGauge(c.body, def.cost)) return;
+    slot.readyAt = now + def.cooldown;
+    const k = Math.min(1, (now - start) / def.chargeSec);
+    const eye = c.eye;
+    this.hooks.onShot({ shooter: c, gear, from: eye, time: now });
+    this.spawnRound(c, gear, eye, k < 0.5 ? def.damage / 2 : def.damage);
+  }
+
+  /** How far `c`'s `hand` has charged its heavy rifle: 0…1, and 0 when it is not charging. */
+  chargeOf(c: Combatant, hand: Hand, now: number): number {
+    const start = this.charges.get(`${c.id}:${hand}`);
+    const gear = usableGear(c.hands, hand, c.body, now);
+    if (start === undefined || !gear || GEARS[gear].chargeSec <= 0) return 0;
+    return Math.min(1, (now - start) / GEARS[gear].chargeSec);
+  }
+
+  /** One sniper round: straight, fast, no gravity. */
+  private spawnRound(c: Combatant, gear: GearId, eye: Vec3, damage: number): void {
+    const def = GEARS[gear];
+    this.projectiles.push({
+      id: this.nextId++,
+      owner: c,
+      gear,
+      pos: { ...eye },
+      vel: scale(forward(c.yaw, c.pitch), def.projectileSpeed),
+      travelled: 0,
+      targetId: null,
+      alive: true,
+      damage,
+      gravity: 0,
+      range: def.range,
+      ...(def.pierceShield ? { pierce: true } : {}),
+    });
   }
 
   /** Daggers in hand: the stock less those thrown that have not come back yet. */
@@ -321,7 +378,7 @@ export class CombatSystem {
     }
     const from = p.pos;
     const to = add(from, scale(p.vel, stepLen / speed));
-    const hit = this.firstHit(p.owner, from, to, all);
+    const hit = this.firstHit(p.owner, from, to, all, p.pierce ?? false);
     if (hit) {
       p.alive = false;
       p.pos = lerp(from, to, hit.t);
@@ -356,15 +413,6 @@ export class CombatSystem {
       const damage = p.damage * (1 - (0.5 * d) / r);
       this.applyHitTo(e, attacker, { part: 'torso', vitalCore: false, damage, lethal: false, attackerId: attacker.id, attackerTeam: attacker.team }, now);
     }
-  }
-
-  private fireSniper(c: Combatant, gear: GearId, eye: Vec3, now: number, all: Combatant[]): void {
-    const def = GEARS[gear];
-    const to = add(eye, scale(forward(c.yaw, c.pitch), def.range));
-    const hit = this.firstHit(c, eye, to, all);
-    const end = hit ? lerp(eye, to, hit.t) : to;
-    this.flashes.push({ from: eye, to: end, time: now, gear });
-    if (hit) this.resolveHit(c, gear, hit, now);
   }
 
   /**
@@ -404,13 +452,16 @@ export class CombatSystem {
     this.flashes.push({ from: shoulder, to: flashTo, time: now, gear });
   }
 
-  /** Blockers, then enemy bodies, then terrain: whichever the segment meets first. Teammates are passed through. */
-  private firstHit(attacker: Combatant, from: Vec3, to: Vec3, all: Combatant[]): SegmentHit | null {
+  /**
+   * Blockers (unless ignored), then enemy bodies, then terrain: whichever the segment meets first. Teammates are
+   * passed through.
+   */
+  private firstHit(attacker: Combatant, from: Vec3, to: Vec3, all: Combatant[], ignoreBlockers = false): SegmentHit | null {
     let best: SegmentHit | null = null;
     const consider = (h: SegmentHit) => {
       if (!best || h.t < best.t) best = h;
     };
-    for (const b of this.hooks.blockers()) {
+    for (const b of ignoreBlockers ? [] : this.hooks.blockers()) {
       if (b.owner.team === attacker.team || b.owner.isOut) continue;
       const t = segmentDisc(from, to, b.center, b.normal, b.r);
       if (t !== null) consider({ kind: 'blocker', t, blocker: b });

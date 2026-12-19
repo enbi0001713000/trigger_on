@@ -57,6 +57,8 @@ const BANDS: { gear: GearId; fits: (d: number) => boolean }[] = [
   { gear: 'blade', fits: (d) => d <= 3.5 },
   { gear: 'lance', fits: (d) => d <= 4.5 },
   { gear: 'sniperRifle', fits: (d) => d >= 40 },
+  { gear: 'fastSniper', fits: (d) => d >= 40 },
+  { gear: 'heavySniper', fits: (d) => d >= 40 },
   { gear: 'throwDagger', fits: (d) => d >= 4 && d <= 25 },
   { gear: 'straightShot', fits: (d) => d <= 90 },
   { gear: 'homingShot', fits: (d) => d <= 80 },

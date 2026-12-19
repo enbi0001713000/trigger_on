@@ -22,6 +22,8 @@ describe('screen text', () => {
     expect(handText('right', 'straightShot', 8)).toBe('右手: 直進弾 ×8');
     expect(handText('right', 'blade', 8)).toBe('右手: ブレード');
     expect(handText('right', 'throwDagger', 4, 2)).toBe('右手: スローダガー 残り2');
+    expect(handText('right', 'heavySniper', 4, 2, 0.7)).toBe('右手: 重狙撃銃 溜め 70%');
+    expect(handText('right', 'heavySniper', 4, 2, 0)).toBe('右手: 重狙撃銃');
   });
 
   test('knock-out feed names who scored, or nobody', () => {

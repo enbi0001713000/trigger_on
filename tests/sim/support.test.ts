@@ -7,7 +7,7 @@ test('shield stops a sniper headshot and costs gauge instead', async () => {
   t.faceEachOther();
   t.aimAt(t.B, 1.62);
   t.press('right');
-  t.run(0.05);
+  t.run(0.4); // the round flies at 400 m/s
   expect(t.B.body.out).toBe(false);
   expect(t.B.body.maxGauge - t.B.body.gauge).toBe(60);
 });
@@ -19,7 +19,7 @@ test('shield breaking lets the rest through', async () => {
   t.faceEachOther();
   t.aimAt(t.B, 1.3);
   t.press('right');
-  t.run(0.05);
+  t.run(0.4); // the round flies at 400 m/s
   expect(t.B.body.out).toBe(true);
 });
 

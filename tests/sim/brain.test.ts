@@ -223,3 +223,30 @@ test('AI picks the blast shot against a target standing 1 m in front of a wall',
   expect(t.brain.mode).toBe('engage');
   expect(drawn(t.me)).toBe('blastShot');
 });
+
+test('AI with a heavy rifle charges about 1 s before firing at a still target', async () => {
+  const t = await aiVsDummy({
+    loadout: { right: ['heavySniper', null, null, null], left: [null, null, null, null] },
+    enemyAt: { x: 0, y: 0, z: 70 },
+  });
+  t.enemy.body.maxGauge = t.enemy.body.gauge = 1e6;
+  const holds: number[] = [];
+  const rounds = new Set<number>();
+  let since: number | null = null;
+  for (let i = 0; i < 6 * 60; i++) {
+    t.run(1 / 60);
+    for (const p of t.combat.projectiles) if (p.gear === 'heavySniper') rounds.add(p.id);
+    const down = t.me.intent.useRight;
+    if (down && since === null) since = i;
+    if (!down && since !== null) {
+      holds.push((i - since) / 60);
+      since = null;
+    }
+  }
+  expect(holds.length).toBeGreaterThan(0);
+  for (const h of holds) {
+    expect(h).toBeGreaterThanOrEqual(1.0);
+    expect(h).toBeLessThan(1.35);
+  }
+  expect(rounds.size).toBe(holds.length); // every hold fired a round (none wasted on the cooldown)
+});

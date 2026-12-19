@@ -93,7 +93,7 @@ test('sniper headshot at 100m is a vital out', async () => {
   const t = await duel({ dist: 100, A: ['sniperRifle'] });
   t.aimAt(t.B, 1.62);
   t.press('right');
-  t.run(0.05);
+  t.run(0.4); // the round flies at 400 m/s
   expect(t.B.body.outCause).toBe('vital');
 });
 
@@ -143,7 +143,7 @@ test('damage and shield blocks record the attacker', async () => {
   blocked.faceEachOther();
   blocked.aimAt(blocked.B, 1.62);
   blocked.press('right');
-  blocked.run(0.05);
+  blocked.run(0.4);
   expect(blocked.B.body.gauge).toBeLessThan(blocked.B.body.maxGauge);
   expect(blocked.B.lastDamagedBy).toBe(blocked.A.id);
 });

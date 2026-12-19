@@ -38,6 +38,12 @@ const DASH_BEYOND = 30;
 const SHIELD_RECENT_SEC = 1.5;
 const SHIELD_GAUGE_RATIO = 0.6;
 const BLADE_SWING_DIST = 2.5;
+/** Heavy rifle: hold this long for a full charge, or this long for half. */
+const HEAVY_FULL_HOLD = 1.1;
+const HEAVY_HALF_HOLD = 0.6;
+const STEADY_SEC = 0.5;
+const STEADY_MOVE = 1;
+const LOOKING_AWAY = (60 * Math.PI) / 180;
 const BLAST_PROBES = [
   [1, 0],
   [-1, 0],
@@ -120,6 +126,9 @@ export class Brain {
   private fireToggle = false;
   /** A press being held on purpose (dagger throw): released at `until`. */
   private holding: { hand: Hand; until: number } | null = null;
+  /** Where the heavy rifle's target stood over the last STEADY_SEC seconds. */
+  private steadyTrail: { t: number; pos: Vec3 }[] = [];
+  private steadyFor: string | null = null;
   /** When each enemy was last in sight. */
   private readonly lastSeenAt = new Map<string, number>();
   /** The current lob: at whom, since when, and for which sighting (its lastSeenAt). */
@@ -341,7 +350,16 @@ export class Brain {
       this.worthFiring(gear, dist) &&
       (kind !== 'sniper' || seenFor >= SNIPER_SETTLE_SEC);
     let down = false;
-    if (canFire && pick && throwing) {
+    if (canFire && pick && gear === 'heavySniper') {
+      // Charge fully at a target that stands still or looks away; otherwise let go at half a charge.
+      const steady = this.targetSteady(target, now);
+      if (!this.holding || this.holding.hand !== pick.hand) {
+        if (now >= me.hands[pick.hand].readyAt) this.holding = { hand: pick.hand, until: now + (steady ? HEAVY_FULL_HOLD : HEAVY_HALF_HOLD) };
+      }
+      down = this.holding !== null && now < this.holding.until;
+      if (this.holding && !down) this.holding = null;
+      this.fireToggle = false;
+    } else if (canFire && pick && throwing) {
       // Hold just past the throw threshold, then let go (the release throws).
       if (!this.holding || this.holding.hand !== pick.hand) this.holding = { hand: pick.hand, until: now + GEARS.throwDagger.holdSec + 0.1 };
       down = now < this.holding.until;
@@ -443,6 +461,20 @@ export class Brain {
     this.fireToggle = ready ? !this.fireToggle : false;
     if (pick.hand === 'right') it.useRight = this.fireToggle;
     else it.useLeft = this.fireToggle;
+  }
+
+  /** The target moved under 1 m in the last 0.5 s, or faces more than 60° away from this AI. */
+  private targetSteady(target: Combatant, now: number): boolean {
+    if (this.steadyFor !== target.id) {
+      this.steadyTrail = [];
+      this.steadyFor = target.id;
+    }
+    this.steadyTrail.push({ t: now, pos: target.feet });
+    while (this.steadyTrail.length > 1 && this.steadyTrail[1].t <= now - STEADY_SEC) this.steadyTrail.shift();
+    if (d3(this.steadyTrail[0].pos, target.feet) < STEADY_MOVE) return true;
+    let off = Math.abs(yawTo(target.feet, this.self.feet) - target.yaw) % (2 * Math.PI);
+    if (off > Math.PI) off = 2 * Math.PI - off;
+    return off > LOOKING_AWAY;
   }
 
   /** A blast suits a target behind a raised shield, or one with a wall within 2 m of its chest. */

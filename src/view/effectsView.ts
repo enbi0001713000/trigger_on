@@ -19,13 +19,16 @@ import { PAD_RADIUS } from '../sim/support';
 import { TEAM_COLORS } from './palette';
 
 /** Seconds a sniper line or blade arc stays drawn. */
-export const FLASH_SEC: Partial<Record<GearId, number>> = { sniperRifle: 0.15, blade: 0.12, lance: 0.15, throwDagger: 0.1 };
+export const FLASH_SEC: Partial<Record<GearId, number>> = { blade: 0.12, lance: 0.15, throwDagger: 0.1 };
 const SHOT_COLOR: Partial<Record<GearId, string>> = {
   straightShot: '#ffe066',
   homingShot: '#ff9a3c',
   arcShot: '#7dffb0',
   blastShot: '#ff6b6b',
   throwDagger: '#e8fbff',
+  sniperRifle: '#ffffff',
+  fastSniper: '#d8f4ff',
+  heavySniper: '#ffd0f0',
 };
 const BLADE_ARC_DEG = 50;
 const BLAST_COLOR = '#ff9a3c';
@@ -33,6 +36,8 @@ const BLAST_COLOR = '#ff9a3c';
 const BLAST_SEC = 0.35;
 /** A shot's streak: at most this long behind the ball, so it reads the same at any frame rate. */
 export const STREAK_MAX = 2.5;
+/** A sniper round's tracer. */
+const TRACER_LEN = 3;
 const UP = new Vector3(0, 1, 0);
 
 const toV = (p: Vec3) => new Vector3(p.x, p.y, p.z);
@@ -196,7 +201,7 @@ export class EffectsView {
       }
       fx.ball.position.set(p.pos.x, p.pos.y, p.pos.z);
       const speed = Math.hypot(p.vel.x, p.vel.y, p.vel.z);
-      fx.length = Math.min(p.travelled, STREAK_MAX);
+      fx.length = Math.min(p.travelled, GEARS[p.gear].kind === 'sniper' ? TRACER_LEN : STREAK_MAX);
       if (speed > 0 && fx.length > 0.01) {
         const dir = new Vector3(p.vel.x / speed, p.vel.y / speed, p.vel.z / speed);
         Quaternion.FromUnitVectorsToRef(UP, dir, fx.streak.rotationQuaternion!);
