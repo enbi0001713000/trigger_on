@@ -22,7 +22,7 @@ export class GearInput {
   ) {}
 
   process(all: Combatant[], now: number): void {
-    const uses: { c: Combatant; hand: Hand; pressed: boolean; held: boolean; isSupport: boolean }[] = [];
+    const uses: { c: Combatant; hand: Hand; pressed: boolean; held: boolean; released: boolean; isSupport: boolean }[] = [];
     for (const c of all) {
       if (c.isOut) continue;
       c.split = c.intent.split;
@@ -32,14 +32,16 @@ export class GearInput {
         else if (sw !== null) requestSwitch(c.hands, hand, sw, now, this.rules);
         const held = hand === 'right' ? c.intent.useRight : c.intent.useLeft;
         const key = `${c.id}:${hand}`;
-        const pressed = held && !this.prevHeld.get(key);
+        const was = this.prevHeld.get(key) ?? false;
+        const pressed = held && !was;
+        const released = !held && was;
         this.prevHeld.set(key, held);
         const slot = c.hands[hand];
         const gear = slot.slots[slot.active];
-        uses.push({ c, hand, pressed, held, isSupport: gear !== null && GEARS[gear].kind === 'support' });
+        uses.push({ c, hand, pressed, held, released, isSupport: gear !== null && GEARS[gear].kind === 'support' });
       }
     }
     for (const u of uses) if (u.isSupport) this.support.handleUse(u.c, u.hand, u.pressed, u.held, now);
-    for (const u of uses) if (!u.isSupport) this.combat.handleUse(u.c, u.hand, u.pressed, u.held, now, all);
+    for (const u of uses) if (!u.isSupport) this.combat.handleUse(u.c, u.hand, u.pressed, u.held, now, all, u.released);
   }
 }

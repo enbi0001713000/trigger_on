@@ -52,6 +52,9 @@ export class Combatant {
   private rising = false;
   private onGround = false;
   private readonly velocity = new Vector3();
+  /** Seconds of slowed running left (after a lance thrust), and the speed factor meanwhile. */
+  private slowLeft = 0;
+  private slowFactor = 1;
 
   constructor(
     private readonly world: World,
@@ -115,7 +118,11 @@ export class Combatant {
       mx /= len;
       mz /= len;
     }
-    const speed = (this.intent.dash ? MOVE.dash : MOVE.run) * mult.speed;
+    let speed = (this.intent.dash ? MOVE.dash : MOVE.run) * mult.speed;
+    if (this.slowLeft > 0) {
+      speed *= this.slowFactor;
+      this.slowLeft = Math.max(0, this.slowLeft - dt);
+    }
     const r = right(this.yaw);
     const f = forward(this.yaw);
     const wantX = (r.x * mx + f.x * mz) * speed;
@@ -160,6 +167,12 @@ export class Combatant {
     this.controller.setVelocity(Vector3.Zero());
     this.vy = 0;
     this.rising = false;
+  }
+
+  /** Runs at `factor` of normal speed for the next `sec` seconds. */
+  slow(sec: number, factor: number): void {
+    this.slowLeft = sec;
+    this.slowFactor = factor;
   }
 
   /** An upward kick (jump pad). */

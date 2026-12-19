@@ -48,9 +48,13 @@ export function decide(i: DecisionInput): { mode: Mode; targetId: string | null 
 }
 
 /** Distance bands, checked in order. */
+/** First fit wins. Wire, cloak and arc shot are never picked by distance. */
 const BANDS: { gear: GearId; fits: (d: number) => boolean }[] = [
+  { gear: 'throwDagger', fits: (d) => d <= 1.8 },
   { gear: 'blade', fits: (d) => d <= 3.5 },
+  { gear: 'lance', fits: (d) => d <= 4.5 },
   { gear: 'sniperRifle', fits: (d) => d >= 40 },
+  { gear: 'throwDagger', fits: (d) => d >= 4 && d <= 25 },
   { gear: 'straightShot', fits: (d) => d <= 90 },
   { gear: 'homingShot', fits: (d) => d <= 80 },
 ];

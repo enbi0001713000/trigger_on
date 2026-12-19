@@ -44,9 +44,10 @@ export function coreText(gauge: number, max: number): string {
   return `コア ${Math.max(0, Math.ceil(gauge - 1e-9))}/${max}`;
 }
 
-export function handText(hand: Hand, gear: GearId | null, split?: number): string {
+export function handText(hand: Hand, gear: GearId | null, split?: number, daggers?: number): string {
   const count = gear && split && GEARS[gear].kind === 'shooter' ? ` ×${split}` : '';
-  return `${hand === 'right' ? '右手' : '左手'}: ${gear ? GEARS[gear].name : '―'}${count}`;
+  const left = gear === 'throwDagger' && daggers !== undefined ? ` 残り${daggers}` : '';
+  return `${hand === 'right' ? '右手' : '左手'}: ${gear ? GEARS[gear].name : '―'}${count}${left}`;
 }
 
 const PART_LABEL: Record<PartId, string> = { head: '頭', torso: '胴', armL: '左腕', armR: '右腕', legL: '左脚', legR: '右脚' };

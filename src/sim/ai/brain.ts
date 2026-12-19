@@ -37,6 +37,8 @@ const DASH_BEYOND = 30;
 const SHIELD_RECENT_SEC = 1.5;
 const SHIELD_GAUGE_RATIO = 0.6;
 const BLADE_SWING_DIST = 2.5;
+/** A lancer stops this far from its target and thrusts. */
+const LANCE_STANDOFF = 3;
 const PATROL_RADIUS = 60;
 const RETREAT_DIST = 30;
 const STUCK_SEC = 1;
@@ -66,7 +68,7 @@ const SPACING: Record<GearId, [number, number]> = {
 /** Beyond this, a shot is mostly wasted gauge. */
 const FIRE_MAX: Record<GearId, number> = {
   blade: BLADE_SWING_DIST,
-  lance: 4.5,
+  lance: 3.9,
   throwDagger: 25,
   straightShot: 35,
   homingShot: 55,
@@ -102,6 +104,8 @@ export class Brain {
   private strafeDir = 1;
   private strafeAt = 0;
   private fireToggle = false;
+  /** A press being held on purpose (dagger throw): released at `until`. */
+  private holding: { hand: Hand; until: number } | null = null;
   private patrolPoint: Vec3 | null = null;
   private retreatPoint: Vec3 | null = null;
 
@@ -290,8 +294,10 @@ export class Brain {
       this.strafeDir = this.ctx.rng.next() < 0.5 ? -1 : 1;
     }
     const kind = gear ? GEARS[gear].kind : 'shooter';
-    if (kind === 'melee') {
-      this.moveTo(target.feet, 1.2, now, false);
+    // A dagger beyond slashing reach is thrown, so it keeps a thrower's distance.
+    const throwing = gear === 'throwDagger' && dist > GEARS.throwDagger.range;
+    if (kind === 'melee' && !throwing) {
+      this.moveTo(target.feet, gear === 'lance' ? LANCE_STANDOFF : 1.2, now, false);
     } else {
       const [near, far] = gear ? SPACING[gear] : [25, 50];
       if (dist > far) this.moveTo(target.feet, far - 5, now, false);
@@ -309,10 +315,21 @@ export class Brain {
       usableGear(me.hands, pick.hand, me.body, now) === gear &&
       this.worthFiring(gear, dist) &&
       (kind !== 'sniper' || seenFor >= SNIPER_SETTLE_SEC);
-    this.fireToggle = canFire ? !this.fireToggle : false;
+    let down = false;
+    if (canFire && pick && throwing) {
+      // Hold just past the throw threshold, then let go (the release throws).
+      if (!this.holding || this.holding.hand !== pick.hand) this.holding = { hand: pick.hand, until: now + GEARS.throwDagger.holdSec + 0.1 };
+      down = now < this.holding.until;
+      if (!down) this.holding = null;
+      this.fireToggle = false;
+    } else {
+      this.holding = null;
+      this.fireToggle = canFire ? !this.fireToggle : false;
+      down = this.fireToggle;
+    }
     if (canFire && pick) {
-      if (pick.hand === 'right') it.useRight = this.fireToggle;
-      else it.useLeft = this.fireToggle;
+      if (pick.hand === 'right') it.useRight = down;
+      else it.useLeft = down;
     }
 
     // Raise a shield in the free hand when recently hurt and below 60%.
@@ -338,7 +355,8 @@ export class Brain {
 
   private bladeSlot(armOk: { right: boolean; left: boolean }): { hand: Hand; slot: number } | null {
     for (const hand of ['right', 'left'] as const) {
-      const slot = this.self.hands[hand].slots.indexOf('blade');
+      const slots = this.self.hands[hand].slots;
+      const slot = slots.indexOf('blade') >= 0 ? slots.indexOf('blade') : slots.indexOf('lance');
       if (armOk[hand] && slot >= 0) return { hand, slot };
     }
     return null;

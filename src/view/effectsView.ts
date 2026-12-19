@@ -15,8 +15,14 @@ import { PAD_RADIUS } from '../sim/support';
 import { TEAM_COLORS } from './palette';
 
 /** Seconds a sniper line or blade arc stays drawn. */
-export const FLASH_SEC: Partial<Record<GearId, number>> = { sniperRifle: 0.15, blade: 0.12 };
-const SHOT_COLOR: Partial<Record<GearId, string>> = { straightShot: '#ffe066', homingShot: '#ff9a3c' };
+export const FLASH_SEC: Partial<Record<GearId, number>> = { sniperRifle: 0.15, blade: 0.12, lance: 0.15, throwDagger: 0.1 };
+const SHOT_COLOR: Partial<Record<GearId, string>> = {
+  straightShot: '#ffe066',
+  homingShot: '#ff9a3c',
+  arcShot: '#7dffb0',
+  blastShot: '#ff6b6b',
+  throwDagger: '#e8fbff',
+};
 const BLADE_ARC_DEG = 50;
 /** A shot's streak: at most this long behind the ball, so it reads the same at any frame rate. */
 export const STREAK_MAX = 2.5;
@@ -141,7 +147,7 @@ export class EffectsView {
     let path: Vector3[];
     let radius: number;
     let mat: StandardMaterial;
-    if (f.gear === 'blade') {
+    if (f.gear === 'blade' || f.gear === 'throwDagger') {
       const d = { x: f.to.x - f.from.x, y: f.to.y - f.from.y, z: f.to.z - f.from.z };
       const len = Math.hypot(d.x, d.y, d.z) || 1;
       const yaw = Math.atan2(d.x, d.z);
@@ -151,7 +157,11 @@ export class EffectsView {
         const dir = forward(yaw + (a * Math.PI) / 180, pitch);
         path.push(new Vector3(f.from.x + dir.x * len, f.from.y + dir.y * len, f.from.z + dir.z * len));
       }
-      radius = 0.05;
+      radius = f.gear === 'blade' ? 0.05 : 0.03;
+      mat = this.glowMat('blade', '#ffffff', 0.9);
+    } else if (f.gear === 'lance') {
+      path = [toV(f.from), toV(f.to)];
+      radius = 0.06;
       mat = this.glowMat('blade', '#ffffff', 0.9);
     } else {
       path = [toV(f.from), toV(f.to)];

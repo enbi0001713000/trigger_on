@@ -107,7 +107,7 @@ export const GEARS: Record<GearId, GearDef> = {
   throwDagger: {
     ...BASE, id: 'throwDagger', kind: 'melee', name: 'スローダガー',
     cooldown: 0.35, damage: 30, range: 1.8, arcDeg: 90,
-    throwDamage: 25, throwSpeed: 60, throwRange: 40, throwCost: 3, stock: 2, returnSec: 3, holdSec: 0.3, gravity: 6,
+    throwDamage: 25, throwSpeed: 60, throwRange: 40, throwCost: 3, stock: 2, returnSec: 3, holdSec: 0.3, gravity: 3,
   },
   straightShot: {
     ...BASE, id: 'straightShot', kind: 'shooter', name: '直進弾',

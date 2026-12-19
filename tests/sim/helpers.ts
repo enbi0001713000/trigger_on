@@ -23,7 +23,6 @@ import { DEFAULT_BLUE, M1_TEAMS } from '../../src/data/teams';
 import { trainingTeams } from '../../src/data/training';
 import type { MatchRules } from '../../src/data/rules';
 import type { TeamId } from '../../src/core/types';
-import { GEARS } from '../../src/data/gears';
 import type { GearId } from '../../src/data/gears';
 
 export const v = (x: number, y: number, z: number) => new Vector3(x, y, z);
@@ -165,26 +164,13 @@ export async function duel(opts: {
     blockers: () => support.blockers(all, now),
   });
 
-  const prevHeld = new Map<string, boolean>();
   const oneTick: Hand[] = [];
   const trackers: (() => void)[] = [];
+  const gearInput = new GearInput(rules, combat, support);
   const stepper = new FixedStepper(world, (dt) => {
     for (const c of all) c.step(dt);
     // Support input goes first for everyone, so a shield raised this tick already blocks this tick's shots.
-    const uses: { c: Combatant; hand: Hand; pressed: boolean; held: boolean; isSupport: boolean }[] = [];
-    for (const c of all) {
-      for (const hand of ['right', 'left'] as const) {
-        const held = hand === 'right' ? c.intent.useRight : c.intent.useLeft;
-        const key = `${c.id}:${hand}`;
-        const pressed = held && !prevHeld.get(key);
-        prevHeld.set(key, held);
-        const slot = c.hands[hand];
-        const gear = slot.slots[slot.active];
-        uses.push({ c, hand, pressed, held, isSupport: gear !== null && GEARS[gear].kind === 'support' });
-      }
-    }
-    for (const u of uses) if (u.isSupport) support.handleUse(u.c, u.hand, u.pressed, u.held, now);
-    for (const u of uses) if (!u.isSupport) combat.handleUse(u.c, u.hand, u.pressed, u.held, now, all);
+    gearInput.process(all, now);
     support.tick(now, all);
     combat.tick(dt, now, all);
     for (const hand of oneTick.splice(0)) {
@@ -380,7 +366,7 @@ export async function cityTeam(seed: number, opts: { scatter?: number } = {}) {
 }
 
 /** An AI (blue) and a motionless enemy (red) `dist` apart along a street with a clear line of sight. */
-export async function cityDuelAI(seed: number, dist: number, skill: AiSkill = AI_SKILLS.hard) {
+export async function cityDuelAI(seed: number, dist: number, skill: AiSkill = AI_SKILLS.hard, loadout?: Loadout) {
   const world = await makeCityWorld(seed);
   const onMesh = (p: Vec3) => dist2D(world.closestWalkable(p), p) < 0.3;
   let pair: [Vec3, Vec3] | null = null;
@@ -397,7 +383,7 @@ export async function cityDuelAI(seed: number, dist: number, skill: AiSkill = AI
     if (pair) break;
   }
   if (!pair) throw new Error('cityDuelAI: no clear street segment');
-  const me = new Combatant(world, { ...TEST_MEMBER, id: 'blue-1', name: '青-1' }, pair[0], DEFAULT_RULES);
+  const me = new Combatant(world, { ...TEST_MEMBER, id: 'blue-1', name: '青-1', loadout: loadout ?? TEST_MEMBER.loadout }, pair[0], DEFAULT_RULES);
   const enemy = new Combatant(world, { ...TEST_MEMBER, id: 'red-1', name: '赤-1', team: 'red' }, pair[1], DEFAULT_RULES);
   me.intent.yaw = 0;
   enemy.intent.yaw = Math.PI;

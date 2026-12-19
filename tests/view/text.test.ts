@@ -21,6 +21,7 @@ describe('screen text', () => {
     expect(handText('left', null)).toBe('左手: ―');
     expect(handText('right', 'straightShot', 8)).toBe('右手: 直進弾 ×8');
     expect(handText('right', 'blade', 8)).toBe('右手: ブレード');
+    expect(handText('right', 'throwDagger', 4, 2)).toBe('右手: スローダガー 残り2');
   });
 
   test('knock-out feed names who scored, or nobody', () => {

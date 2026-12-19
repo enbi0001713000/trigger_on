@@ -69,3 +69,17 @@ test('chooseSplit: 8 below 15 m, 4 in between, 1 beyond 50 m, 1 against a shield
   expect(chooseSplit(60, false)).toBe(1);
   expect(chooseSplit(10, true)).toBe(1);
 });
+
+test('chooseGear: lance up close, dagger slash at 1.5 m and throw at 15 m, never the wire or cloak', () => {
+  const ok = { right: true, left: true };
+  const lancer: Loadout = { right: ['lance', 'straightShot', null, null], left: ['wire', 'cloak', null, null] };
+  expect(chooseGear(lancer, ok, 3)).toEqual({ hand: 'right', slot: 0 });
+  expect(chooseGear(lancer, ok, 1)).toEqual({ hand: 'right', slot: 0 });
+  expect(chooseGear(lancer, ok, 20)).toEqual({ hand: 'right', slot: 1 });
+  const dagger: Loadout = { right: ['straightShot', 'throwDagger', null, null], left: [null, null, null, null] };
+  expect(chooseGear(dagger, ok, 1.5)).toEqual({ hand: 'right', slot: 1 });
+  expect(chooseGear(dagger, ok, 15)).toEqual({ hand: 'right', slot: 1 });
+  expect(chooseGear(dagger, ok, 40)).toEqual({ hand: 'right', slot: 0 });
+  const support: Loadout = { right: ['wire', 'cloak', null, null], left: ['jumpPad', null, null, null] };
+  for (const d of [1, 10, 30, 80]) expect(chooseGear(support, ok, d)).toBeNull();
+});

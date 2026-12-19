@@ -10,7 +10,7 @@ import { Color3 } from '@babylonjs/core/Maths/math.color.js';
 import type { Material } from '@babylonjs/core/Materials/material.js';
 import { usableGear } from '../core/loadout';
 import type { Hand, LimbId, PartId, TeamId } from '../core/types';
-import { GEARS } from '../data/gears';
+import { GEARS, type GearId } from '../data/gears';
 import type { Combatant } from '../sim/combatant';
 import { TEAM_COLORS } from './palette';
 import { outline, toonMaterial } from './toon';
@@ -26,6 +26,8 @@ const STRIDE = 2.6;
 /** Seconds a blade swing takes to sweep across. */
 export const SWING_SEC = 0.25;
 const BLADE_LEN = 0.9;
+/** Length of the light drawn for each hand-held melee gear. */
+const MELEE_LEN: Partial<Record<GearId, number>> = { blade: BLADE_LEN, lance: 1.8, throwDagger: 0.45 };
 /** Pale blue-white; the glow layer haloes it in the same colour. */
 const BLADE_CORE = '#d6f0ff';
 /**
@@ -180,15 +182,30 @@ export class AvatarView {
     this.poseBlades();
   }
 
-  /** A drawn blade is held forward; for SWING_SEC after a swing it sweeps across (right hand right to left). */
+  /** Length of the light in `hand` (blade 0.9 m, lance 1.8 m, dagger 0.45 m). */
+  bladeLength(hand: Hand): number {
+    return BLADE_LEN * this.blades[hand].scaling.y;
+  }
+
+  /**
+   * A drawn melee gear (blade, lance, dagger) is held low at the side; for SWING_SEC after a swing it sweeps
+   * across (right hand right to left).
+   */
   private poseBlades(): void {
     const c = this.c;
     const now = this.clock();
     for (const hand of ['right', 'left'] as const) {
-      const drawn = usableGear(c.hands, hand, c.body, now) === 'blade';
+      const gear = usableGear(c.hands, hand, c.body, now);
+      const length = gear ? MELEE_LEN[gear] : undefined;
+      const drawn = length !== undefined;
       const pivot = this.pivots[ARM_OF[hand]];
       const wrist = this.wrists[hand];
-      this.blades[hand].setEnabled(drawn);
+      const blade = this.blades[hand];
+      blade.setEnabled(drawn);
+      if (drawn && blade.scaling.y !== length / BLADE_LEN) {
+        blade.scaling.y = length / BLADE_LEN;
+        blade.position.y = -(0.05 + length / 2);
+      }
       pivot.rotation.y = 0;
       pivot.rotation.z = 0;
       wrist.rotation.x = 0;
@@ -196,7 +213,7 @@ export class AvatarView {
       if (!drawn) continue;
       const side = hand === 'right' ? 1 : -1;
       const readyAt = c.hands[hand].readyAt;
-      const k = (now - (readyAt - GEARS.blade.cooldown)) / SWING_SEC;
+      const k = (now - (readyAt - GEARS[gear!].cooldown)) / SWING_SEC;
       if (readyAt > 0 && k >= 0 && k <= 1) {
         pivot.rotation.x = SWING_PITCH;
         pivot.rotation.y = side * SWING_YAW * (1 - 2 * k);

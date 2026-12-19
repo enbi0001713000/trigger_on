@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
 import { AI_SKILLS } from '../../src/data/difficulty';
+import type { GearId } from '../../src/data/gears';
 import { cityDuelAI, cityTeam, crowdAroundPlayer, dist2D } from './helpers';
 
 test('move order: reaches within 3m of the point in 20s', async () => {
@@ -124,4 +125,40 @@ test('AI splits its shots by distance: 8 pellets inside 15 m, 4 beyond', async (
     seen.add(t.me.split);
   }
   expect(seen.has(8)).toBe(true);
+}, 120000);
+
+const L = (right: (GearId | null)[], left: (GearId | null)[] = []) => ({
+  right: [...right, null, null, null, null].slice(0, 4),
+  left: [...left, null, null, null, null].slice(0, 4),
+});
+
+test('AI with a lance closes in and thrusts from about 3 m', async () => {
+  const t = await cityDuelAI(1, 12, AI_SKILLS.hard, L(['lance']));
+  let thrustAt: number | null = null;
+  for (let i = 0; i < 60 && thrustAt === null; i++) {
+    t.run(0.1);
+    if (t.me.hands.right.readyAt > 0) thrustAt = Math.hypot(t.me.feet.x - t.enemy.feet.x, t.me.feet.z - t.enemy.feet.z);
+  }
+  expect(thrustAt).not.toBeNull();
+  expect(thrustAt!).toBeLessThan(4.2);
+  t.run(1);
+  // A chest-core thrust is a vital out, which leaves the gauge as it was.
+  expect(t.enemy.isOut || t.enemy.body.gauge < t.enemy.body.maxGauge).toBe(true);
+}, 120000);
+
+test('AI with a dagger throws at 15 m, holding at least 0.3 s', async () => {
+  const t = await cityDuelAI(1, 15, AI_SKILLS.hard, L(['throwDagger']));
+  let heldFrom: number | null = null;
+  let longest = 0;
+  for (let i = 0; i < 300; i++) {
+    t.run(1 / 60);
+    const now = i / 60;
+    if (t.me.intent.useRight) heldFrom ??= now;
+    else if (heldFrom !== null) {
+      longest = Math.max(longest, now - heldFrom);
+      heldFrom = null;
+    }
+  }
+  expect(longest).toBeGreaterThanOrEqual(0.3);
+  expect(t.enemy.body.gauge).toBeLessThan(t.enemy.body.maxGauge);
 }, 120000);

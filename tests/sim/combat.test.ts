@@ -28,7 +28,7 @@ test('straight shot at 5m: 4 pellets x 8 on the torso, costs 6', async () => {
 
 test('straight shot split 1 at 5 m: one pellet of 38.4 on the torso', async () => {
   const t = await duel({ dist: 5, A: ['straightShot'] });
-  t.A.split = 1;
+  t.A.intent.split = 1;
   t.aimAt(t.B, 1.05);
   t.press('right');
   t.run(0.5);
@@ -38,7 +38,7 @@ test('straight shot split 1 at 5 m: one pellet of 38.4 on the torso', async () =
 
 test('split 8 at 5 m: up to eight pellets of 4', async () => {
   const t = await duel({ dist: 5, A: ['straightShot'] });
-  t.A.split = 8;
+  t.A.intent.split = 8;
   t.aimAt(t.B, 1.05);
   t.press('right');
   t.run(0.02);
@@ -54,7 +54,7 @@ test('split 8 at 5 m: up to eight pellets of 4', async () => {
 
 test('homing split 2: both pellets chase the same target', async () => {
   const t = await duel({ dist: 25, A: ['homingShot'] });
-  t.A.split = 2;
+  t.A.intent.split = 2;
   t.aimAt(t.B, 1.3);
   t.press('right');
   t.run(0.02);

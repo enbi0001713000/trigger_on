@@ -6,9 +6,9 @@ import { DEFAULT_RULES } from '../../src/data/rules';
 import { GEARS } from '../../src/data/gears';
 import { makeFlatWorld, TEST_MEMBER } from '../sim/helpers';
 
-async function setup() {
+async function setup(loadout = TEST_MEMBER.loadout) {
   const world = await makeFlatWorld();
-  const c = new Combatant(world, TEST_MEMBER, { x: 3, y: 0, z: 4 }, DEFAULT_RULES);
+  const c = new Combatant(world, { ...TEST_MEMBER, loadout }, { x: 3, y: 0, z: 4 }, DEFAULT_RULES);
   let t = 0;
   const view = new AvatarView(world.scene, c, () => t);
   return { c, view, setTime: (s: number) => (t = s) };
@@ -110,5 +110,19 @@ describe('AvatarView', () => {
     view.update();
     view.setOpacity(0.4);
     expect(view.blades.right.visibility).toBeCloseTo(0.4);
+  });
+
+  test('a drawn lance is longer than a blade, and a dagger shorter', async () => {
+    const pad = (g: 'blade' | 'lance' | 'throwDagger') => ({ right: [g, null, null, null], left: [null, null, null, null] });
+    const lengths: number[] = [];
+    for (const g of ['blade', 'lance', 'throwDagger'] as const) {
+      const { view } = await setup(pad(g));
+      view.update();
+      expect(view.blades.right.isEnabled()).toBe(true);
+      lengths.push(view.bladeLength('right'));
+    }
+    expect(lengths[0]).toBeCloseTo(0.9);
+    expect(lengths[1]).toBeCloseTo(1.8);
+    expect(lengths[2]).toBeCloseTo(0.45);
   });
 });
