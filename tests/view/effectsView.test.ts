@@ -107,24 +107,34 @@ describe('wires', () => {
 });
 
 describe('thrown dagger', () => {
-  test('a thrown dagger flies as a short blade pointing along its flight; a shot stays a ball', async () => {
+  test('a thrown dagger flies as a short blade tumbling end over end in its line of flight; a shot stays a ball', async () => {
     const sim = await makeMatch({ seed: 3 });
     const fx = new EffectsView(sim.world.scene, sim);
     const [a] = sim.combatants;
     sim.combat.projectiles.push(
-      { id: 11, owner: a, gear: 'throwDagger', pos: a.chest, vel: { x: 0, y: 0, z: 60 }, travelled: 40, targetId: null, alive: true, damage: 25, gravity: 3, range: 40 },
+      { id: 11, owner: a, gear: 'throwDagger', pos: a.chest, vel: { x: 0, y: 0, z: 60 }, travelled: 0, targetId: null, alive: true, damage: 25, gravity: 3, range: 40 },
       { id: 12, owner: a, gear: 'straightShot', pos: a.chest, vel: { x: 0, y: 0, z: 30 }, travelled: 0, targetId: null, alive: true, damage: 8, gravity: 0, range: 90 },
     );
     fx.update();
-    const dagger = fx.shotLook(11)!;
-    expect(dagger.kind).toBe('blade');
-    expect(dagger.along).toBeCloseTo(1, 3);
-    expect(fx.streakLength(11)).toBeLessThanOrEqual(1); // a short trail, not a shot's long streak
+    const start = fx.shotLook(11)!;
+    expect(start.kind).toBe('blade');
+    expect(start.axis.y).toBeCloseTo(1, 3); // upright as it leaves the hand: its whole length shows from behind
+    expect(start.width.x ** 2).toBeCloseTo(1, 3); // its flat faces sideways, so its width shows from behind too
     expect(fx.shotLook(12)!.kind).toBe('ball');
 
-    // It turns with its flight: falling and heading east.
+    // It turns as it travels, always within the upright plane of its flight.
+    sim.combat.projectiles[0].travelled = 3;
+    fx.update();
+    const later = fx.shotLook(11)!;
+    expect(Math.abs(later.axis.z)).toBeGreaterThan(0.5);
+    expect(later.axis.x).toBeCloseTo(0, 3);
+    sim.combat.projectiles[0].travelled = 40;
+    fx.update();
+    expect(fx.streakLength(11)).toBeLessThanOrEqual(1); // a short trail, not a shot's long streak
+
+    // Falling and heading east, it still tumbles in its own line of flight.
     sim.combat.projectiles[0].vel = { x: 50, y: -20, z: 0 };
     fx.update();
-    expect(fx.shotLook(11)!.along).toBeCloseTo(1, 3);
+    expect(fx.shotLook(11)!.axis.z).toBeCloseTo(0, 3);
   });
 });

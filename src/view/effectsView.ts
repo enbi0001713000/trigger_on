@@ -39,12 +39,30 @@ const BLAST_SEC = 0.35;
 export const STREAK_MAX = 2.5;
 /** A sniper round's tracer. */
 const TRACER_LEN = 3;
-/** A thrown dagger: a short glowing blade (the in-hand dagger's size) with a short trail. */
+/**
+ * A thrown dagger: a short glowing blade (the in-hand dagger's size) with a short trail. It leaves the hand upright
+ * and tumbles end over end, DAGGER_SPIN radians per metre, in the upright plane of its flight, so its length shows
+ * from behind (the thrower's camera) as well as from the side.
+ */
 const DAGGER_SIZE = { width: 0.08, height: 0.45, depth: 0.02 };
 const DAGGER_TRAIL = 0.8;
+const DAGGER_SPIN = 0.35;
 const UP = new Vector3(0, 1, 0);
 
 const toV = (p: Vec3) => new Vector3(p.x, p.y, p.z);
+
+/**
+ * Orients a blade (long axis local y, width local x) flying along unit `dir`: upright at angle 0, turned `angle`
+ * radians forward about the horizontal axis across its flight.
+ */
+function tumble(dir: Vector3, angle: number, out: Quaternion): void {
+  let up = UP.subtract(dir.scale(Vector3.Dot(UP, dir)));
+  if (up.lengthSquared() < 1e-6) up = new Vector3(0, 0, 1).subtract(dir.scale(dir.z));
+  up.normalize();
+  const axis = up.scale(Math.cos(angle)).addInPlace(dir.scale(Math.sin(angle)));
+  const across = Vector3.Cross(up, dir).normalize();
+  Quaternion.RotationQuaternionFromAxisToRef(across, axis, Vector3.Cross(across, axis), out);
+}
 
 interface ShotFx {
   /** The shot's head: a ball, or a blade for a thrown dagger. */
@@ -212,13 +230,14 @@ export class EffectsView {
     return this.shots.get(id)?.length ?? -1;
   }
 
-  /** How a projectile is drawn, and how well a blade's long axis lines up with its flight (1 = along it), for tests. */
-  shotLook(id: number): { kind: 'ball' | 'blade'; along: number } | null {
+  /** How a projectile is drawn, with a blade's long axis and width axis in the world (for tests). */
+  shotLook(id: number): { kind: 'ball' | 'blade'; axis: Vec3; width: Vec3 } | null {
     const fx = this.shots.get(id);
     if (!fx) return null;
-    const q = fx.ball.rotationQuaternion;
-    const axis = q ? UP.applyRotationQuaternion(q) : UP;
-    return { kind: fx.kind, along: Vector3.Dot(axis, fx.dir) };
+    const q = fx.ball.rotationQuaternion ?? Quaternion.Identity();
+    const axis = UP.applyRotationQuaternion(q);
+    const width = new Vector3(1, 0, 0).applyRotationQuaternion(q);
+    return { kind: fx.kind, axis: { x: axis.x, y: axis.y, z: axis.z }, width: { x: width.x, y: width.y, z: width.z } };
   }
 
   counts(): { projectiles: number; flashes: number; shields: number; pads: number } {
@@ -271,7 +290,7 @@ export class EffectsView {
       fx.length = Math.min(p.travelled, cap);
       if (speed > 0) {
         fx.dir.set(p.vel.x / speed, p.vel.y / speed, p.vel.z / speed);
-        if (fx.kind === 'blade') Quaternion.FromUnitVectorsToRef(UP, fx.dir, fx.ball.rotationQuaternion!);
+        if (fx.kind === 'blade') tumble(fx.dir, p.travelled * DAGGER_SPIN, fx.ball.rotationQuaternion!);
       }
       if (speed > 0 && fx.length > 0.01) {
         const dir = fx.dir;
