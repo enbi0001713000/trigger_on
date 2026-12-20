@@ -103,3 +103,39 @@ describe('ShoulderCamera', () => {
     expect(Math.atan2(look(cam).x, look(cam).z)).toBeCloseTo(-Math.PI / 2, 2);
   });
 });
+
+describe('viewOffset', () => {
+  const offsetOf = (cam: ShoulderCamera, c: Combatant) => {
+    const p = cam.camera.position;
+    const e = c.eye;
+    return { x: p.x - e.x, y: p.y - e.y, z: p.z - e.z };
+  };
+
+  test('is the camera position less the eye, for the yaw and pitch it is given', async () => {
+    const { c, cam } = await setup({ x: -20, z: 0 }, Math.PI / 2, -0.2);
+    cam.follow(c, false);
+    const want = offsetOf(cam, c);
+    const got = cam.viewOffset(c, Math.PI / 2, -0.2, false);
+    expect(got.x).toBeCloseTo(want.x, 6);
+    expect(got.y).toBeCloseTo(want.y, 6);
+    expect(got.z).toBeCloseTo(want.z, 6);
+    const level = cam.viewOffset(c, Math.PI / 2, 0, false); // facing +x, right is −z
+    expect(level.x).toBeCloseTo(-3.2, 6);
+    expect(level.y).toBeCloseTo(0.3, 6);
+    expect(level.z).toBeCloseTo(-0.6, 6);
+  });
+
+  test('is pulled in by a wall like the camera', async () => {
+    const { c, cam } = await setup({ x: 10, z: 8 }, 0);
+    cam.follow(c, false);
+    const want = offsetOf(cam, c);
+    const got = cam.viewOffset(c, 0, 0, false);
+    expect(got.z).toBeCloseTo(want.z, 6);
+    expect(got.z).toBeGreaterThan(-3);
+  });
+
+  test('is zero when scoped', async () => {
+    const { c, cam } = await setup({ x: -20, z: 0 }, 0);
+    expect(cam.viewOffset(c, 0.3, 0.1, true)).toEqual({ x: 0, y: 0, z: 0 });
+  });
+});

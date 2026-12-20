@@ -65,7 +65,26 @@ export class ShoulderCamera {
 
   private watched: { id: string; yaw: number; pitch: number } | null = null;
 
+  /**
+   * Where the crosshair's line starts relative to `c`'s eye, for the facing given (the player's intent): the
+   * shoulder camera's spot, pulled in by walls the same way; zero while scoped, when the camera is at the eye.
+   */
+  viewOffset(c: Combatant, yaw: number, pitch: number, scoped: boolean): Vec3 {
+    if (scoped) return { x: 0, y: 0, z: 0 };
+    const { pos } = this.shoulderSpot(c.feet, yaw, pitch);
+    const e = c.eye;
+    return { x: pos.x - e.x, y: pos.y - e.y, z: pos.z - e.z };
+  }
+
   private shoulder(f: Vec3, yaw: number, rawPitch: number): void {
+    const { pos, dir, distance } = this.shoulderSpot(f, yaw, rawPitch);
+    this.camera.fov = SHOULDER_FOV;
+    this.distance = distance;
+    this.place(pos, dir);
+  }
+
+  /** The shoulder camera's spot and view direction for a facing, in front of any wall behind. */
+  private shoulderSpot(f: Vec3, yaw: number, rawPitch: number): { pos: Vec3; dir: Vec3; distance: number } {
     const dir = forward(yaw, clampPitch(rawPitch));
     const r = right(yaw);
     // The ray starts above the feet, inside the member's own column, so a wall at the side cannot hide it.
@@ -82,9 +101,7 @@ export class ShoulderCamera {
       const k = Math.max(0, hit.fraction - WALL_MARGIN / len);
       pos = { x: start.x + (want.x - start.x) * k, y: start.y + (want.y - start.y) * k, z: start.z + (want.z - start.z) * k };
     }
-    this.camera.fov = SHOULDER_FOV;
-    this.distance = Math.hypot(pos.x - start.x, pos.y - start.y, pos.z - start.z);
-    this.place(pos, dir);
+    return { pos, dir, distance: Math.hypot(pos.x - start.x, pos.y - start.y, pos.z - start.z) };
   }
 
   private place(pos: Vec3, dir: Vec3): void {
