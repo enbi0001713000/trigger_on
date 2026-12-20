@@ -7,6 +7,7 @@ import { CreateSphere } from '@babylonjs/core/Meshes/Builders/sphereBuilder.js';
 import { CreateTube } from '@babylonjs/core/Meshes/Builders/tubeBuilder.js';
 import { CreateDisc } from '@babylonjs/core/Meshes/Builders/discBuilder.js';
 import { CreateCylinder } from '@babylonjs/core/Meshes/Builders/cylinderBuilder.js';
+import { CreateBox } from '@babylonjs/core/Meshes/Builders/boxBuilder.js';
 import { CreateTorus } from '@babylonjs/core/Meshes/Builders/torusBuilder.js';
 import { forward, type TeamId, type Vec3 } from '../core/types';
 import { ballisticPoints } from '../core/ballistics';
@@ -38,14 +39,21 @@ const BLAST_SEC = 0.35;
 export const STREAK_MAX = 2.5;
 /** A sniper round's tracer. */
 const TRACER_LEN = 3;
+/** A thrown dagger: a short glowing blade (the in-hand dagger's size) with a short trail. */
+const DAGGER_SIZE = { width: 0.08, height: 0.45, depth: 0.02 };
+const DAGGER_TRAIL = 0.8;
 const UP = new Vector3(0, 1, 0);
 
 const toV = (p: Vec3) => new Vector3(p.x, p.y, p.z);
 
 interface ShotFx {
+  /** The shot's head: a ball, or a blade for a thrown dagger. */
   ball: Mesh;
+  kind: 'ball' | 'blade';
   streak: Mesh;
   length: number;
+  /** Unit flight direction last drawn. */
+  dir: Vector3;
 }
 
 /** Projectiles, sniper lines, blade arcs, shields and jump pads, mirrored from the sim each frame. */
@@ -204,6 +212,15 @@ export class EffectsView {
     return this.shots.get(id)?.length ?? -1;
   }
 
+  /** How a projectile is drawn, and how well a blade's long axis lines up with its flight (1 = along it), for tests. */
+  shotLook(id: number): { kind: 'ball' | 'blade'; along: number } | null {
+    const fx = this.shots.get(id);
+    if (!fx) return null;
+    const q = fx.ball.rotationQuaternion;
+    const axis = q ? UP.applyRotationQuaternion(q) : UP;
+    return { kind: fx.kind, along: Vector3.Dot(axis, fx.dir) };
+  }
+
   counts(): { projectiles: number; flashes: number; shields: number; pads: number } {
     let flashes = 0;
     for (const m of this.flashes.values()) if (m) flashes++;
@@ -233,21 +250,31 @@ export class EffectsView {
       let fx = this.shots.get(p.id);
       if (!fx) {
         const hex = SHOT_COLOR[p.gear] ?? '#ffe066';
-        const ball = CreateSphere(`shot-${p.id}`, { diameter: 0.2, segments: 6 }, this.scene);
+        const kind = p.gear === 'throwDagger' ? 'blade' : 'ball';
+        const ball =
+          kind === 'blade'
+            ? CreateBox(`shot-${p.id}`, DAGGER_SIZE, this.scene)
+            : CreateSphere(`shot-${p.id}`, { diameter: 0.2, segments: 6 }, this.scene);
         ball.material = this.glowMat(`shot-${p.gear}`, hex);
         ball.isPickable = false;
+        if (kind === 'blade') ball.rotationQuaternion = new Quaternion();
         const streak = CreateCylinder(`streak-${p.id}`, { height: 1, diameter: 0.08, tessellation: 6 }, this.scene);
         streak.material = this.glowMat(`streak-${p.gear}`, hex, 0.55);
         streak.isPickable = false;
         streak.rotationQuaternion = new Quaternion();
-        fx = { ball, streak, length: 0 };
+        fx = { ball, kind, streak, length: 0, dir: UP.clone() };
         this.shots.set(p.id, fx);
       }
       fx.ball.position.set(p.pos.x, p.pos.y, p.pos.z);
       const speed = Math.hypot(p.vel.x, p.vel.y, p.vel.z);
-      fx.length = Math.min(p.travelled, GEARS[p.gear].kind === 'sniper' ? TRACER_LEN : STREAK_MAX);
+      const cap = GEARS[p.gear].kind === 'sniper' ? TRACER_LEN : fx.kind === 'blade' ? DAGGER_TRAIL : STREAK_MAX;
+      fx.length = Math.min(p.travelled, cap);
+      if (speed > 0) {
+        fx.dir.set(p.vel.x / speed, p.vel.y / speed, p.vel.z / speed);
+        if (fx.kind === 'blade') Quaternion.FromUnitVectorsToRef(UP, fx.dir, fx.ball.rotationQuaternion!);
+      }
       if (speed > 0 && fx.length > 0.01) {
-        const dir = new Vector3(p.vel.x / speed, p.vel.y / speed, p.vel.z / speed);
+        const dir = fx.dir;
         Quaternion.FromUnitVectorsToRef(UP, dir, fx.streak.rotationQuaternion!);
         fx.streak.position.set(p.pos.x - dir.x * fx.length * 0.5, p.pos.y - dir.y * fx.length * 0.5, p.pos.z - dir.z * fx.length * 0.5);
         fx.streak.scaling.y = fx.length;

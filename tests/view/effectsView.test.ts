@@ -105,3 +105,26 @@ describe('wires', () => {
     expect(fx.wireCounts()).toEqual({ wires: 0, markers: 0 });
   });
 });
+
+describe('thrown dagger', () => {
+  test('a thrown dagger flies as a short blade pointing along its flight; a shot stays a ball', async () => {
+    const sim = await makeMatch({ seed: 3 });
+    const fx = new EffectsView(sim.world.scene, sim);
+    const [a] = sim.combatants;
+    sim.combat.projectiles.push(
+      { id: 11, owner: a, gear: 'throwDagger', pos: a.chest, vel: { x: 0, y: 0, z: 60 }, travelled: 40, targetId: null, alive: true, damage: 25, gravity: 3, range: 40 },
+      { id: 12, owner: a, gear: 'straightShot', pos: a.chest, vel: { x: 0, y: 0, z: 30 }, travelled: 0, targetId: null, alive: true, damage: 8, gravity: 0, range: 90 },
+    );
+    fx.update();
+    const dagger = fx.shotLook(11)!;
+    expect(dagger.kind).toBe('blade');
+    expect(dagger.along).toBeCloseTo(1, 3);
+    expect(fx.streakLength(11)).toBeLessThanOrEqual(1); // a short trail, not a shot's long streak
+    expect(fx.shotLook(12)!.kind).toBe('ball');
+
+    // It turns with its flight: falling and heading east.
+    sim.combat.projectiles[0].vel = { x: 50, y: -20, z: 0 };
+    fx.update();
+    expect(fx.shotLook(11)!.along).toBeCloseTo(1, 3);
+  });
+});
