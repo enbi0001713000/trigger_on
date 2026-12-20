@@ -232,7 +232,8 @@ export class CombatSystem {
   /**
    * The crosshair point: along `c`'s view line (from the eye plus its viewOffset, or the eye), the first enemy body,
    * shield or terrain within AIM_REACH, else the line's far end. The line starts at the eye's depth, so nothing
-   * between the camera and the member counts; the member and teammates are passed through.
+   * between the camera and the member counts; the member and teammates are passed through, and so is a cloaked
+   * enemy beyond the reveal range (as for the lock), so the crosshair cannot find what cannot be seen.
    */
   aimPoint(c: Combatant, all: Combatant[]): Vec3 {
     const eye = c.eye;
@@ -240,7 +241,8 @@ export class CombatSystem {
     const cam = c.intent.viewOffset ? add(eye, c.intent.viewOffset) : eye;
     const start = add(cam, scale(dir, Math.max(0, dot(sub(eye, cam), dir))));
     const end = add(start, scale(dir, AIM_REACH));
-    const hit = this.firstHit(c, start, end, all);
+    const seen = all.filter((e) => !e.cloaked || len(sub(e.chest, eye)) <= GEARS.cloak.revealRange);
+    const hit = this.firstHit(c, start, end, seen);
     return hit ? lerp(start, end, hit.t) : end;
   }
 

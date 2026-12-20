@@ -129,3 +129,20 @@ describe('the arc shot picks its arc', () => {
     expect(hurt(t.B)).toBe(true);
   }, T);
 });
+
+test('a cloaked enemy beyond the reveal range does not catch the crosshair; within it, it does', async () => {
+  const far = await duel({ dist: 20, A: ['straightShot'], BLeft: ['cloak'] });
+  far.B.cloaked = true;
+  far.B.cloakHand = 'left';
+  far.crosshairAt(far.B.chest);
+  far.run(0.02);
+  // The line passes the hidden enemy and goes on (to the ground well beyond): the crosshair cannot find it.
+  expect(far.combat.aimPoint(far.A, [far.A, far.B]).z).toBeGreaterThan(far.B.chest.z + 5);
+
+  const near = await duel({ dist: 8, A: ['straightShot'], BLeft: ['cloak'] });
+  near.B.cloaked = true;
+  near.B.cloakHand = 'left';
+  near.crosshairAt(near.B.chest);
+  near.run(0.02);
+  expect(Math.abs(near.combat.aimPoint(near.A, [near.A, near.B]).z - near.B.chest.z)).toBeLessThan(0.3);
+}, T);
