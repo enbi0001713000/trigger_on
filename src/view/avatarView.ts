@@ -44,6 +44,16 @@ const HOLD_WRIST_SPREAD = 0.3;
 const SWING_PITCH = -1.35;
 const SWING_WRIST = -0.2;
 const SWING_YAW = 1.2;
+/**
+ * The dagger throw: an armed throw holds the arm up over the head and a little back; on release the arm snaps
+ * down forward over THROW_SEC, with no sideways sweep, and the dagger leaves the hand for DAGGER_HIDE_SEC.
+ */
+export const THROW_SEC = 0.25;
+export const DAGGER_HIDE_SEC = 0.3;
+const WINDUP_PITCH = -3.4;
+const WINDUP_WRIST = -0.4;
+const WINDUP_SPREAD = 0.2;
+const THROW_END_PITCH = -1.0;
 const ARM_OF: Record<Hand, LimbId> = { right: 'armR', left: 'armL' };
 
 const shared = new WeakMap<Scene, Map<string, Material>>();
@@ -99,6 +109,8 @@ export class AvatarView {
     private readonly scene: Scene,
     private readonly c: Combatant,
     private readonly clock: () => number = () => performance.now() / 1000,
+    /** Whether `hand` holds an armed dagger throw (released now, it would throw). */
+    private readonly armed: (hand: Hand) => boolean = () => false,
   ) {
     const team = TEAM_COLORS[c.team];
     const bodyMat = mat(scene, `body-${c.team}`, team);
@@ -196,7 +208,7 @@ export class AvatarView {
 
   /**
    * A drawn melee gear (blade, lance, dagger) is held low at the side; for SWING_SEC after a swing it sweeps
-   * across (right hand right to left).
+   * across (right hand right to left). A dagger also winds up while a throw is armed and plays the throw.
    */
   private poseBlades(): void {
     const c = this.c;
@@ -208,7 +220,9 @@ export class AvatarView {
       const pivot = this.pivots[ARM_OF[hand]];
       const wrist = this.wrists[hand];
       const blade = this.blades[hand];
-      blade.setEnabled(drawn);
+      const sinceThrow = now - c.thrownAt[hand];
+      const dagger = gear === 'throwDagger';
+      blade.setEnabled(drawn && !(dagger && sinceThrow >= 0 && sinceThrow < DAGGER_HIDE_SEC));
       if (drawn && blade.scaling.y !== length / BLADE_LEN) {
         blade.scaling.y = length / BLADE_LEN;
         blade.position.y = -(0.05 + length / 2);
@@ -220,8 +234,18 @@ export class AvatarView {
       if (!drawn) continue;
       const side = hand === 'right' ? 1 : -1;
       const readyAt = c.hands[hand].readyAt;
-      const k = (now - (readyAt - GEARS[gear!].cooldown)) / SWING_SEC;
-      if (readyAt > 0 && k >= 0 && k <= 1) {
+      const swungAt = readyAt - GEARS[gear!].cooldown;
+      const k = (now - swungAt) / SWING_SEC;
+      const threw = dagger && Math.abs(c.thrownAt[hand] - swungAt) < 1e-6;
+      if (threw && sinceThrow >= 0 && sinceThrow <= THROW_SEC) {
+        const e = 1 - (1 - sinceThrow / THROW_SEC) ** 2;
+        pivot.rotation.x = WINDUP_PITCH + (THROW_END_PITCH - WINDUP_PITCH) * e;
+        pivot.rotation.z = side * WINDUP_SPREAD * (1 - e);
+      } else if (dagger && this.armed(hand)) {
+        pivot.rotation.x = WINDUP_PITCH;
+        pivot.rotation.z = side * WINDUP_SPREAD;
+        wrist.rotation.x = WINDUP_WRIST;
+      } else if (!threw && readyAt > 0 && k >= 0 && k <= 1) {
         pivot.rotation.x = SWING_PITCH;
         pivot.rotation.y = side * SWING_YAW * (1 - 2 * k);
         wrist.rotation.x = SWING_WRIST;

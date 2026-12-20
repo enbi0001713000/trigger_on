@@ -78,7 +78,7 @@ export async function startMatch(canvas: HTMLCanvasElement, opts: MatchOptions):
   });
 
   applyToonStyle(scene, training ? sim.statics.visuals : [...sim.statics.visuals, ...addStreets(scene, sim.statics.halfSize)]);
-  const avatars = new Map(sim.combatants.map((c) => [c, new AvatarView(scene, c, () => sim.time)] as const));
+  const avatars = new Map(sim.combatants.map((c) => [c, new AvatarView(scene, c, () => sim.time, (h) => sim.combat.throwArmed(c, h, sim.time))] as const));
   const effects = new EffectsView(scene, sim);
   const camera = new ShoulderCamera(scene, sim.world);
   const player = sim.player()!;
@@ -178,7 +178,7 @@ export async function startMatch(canvas: HTMLCanvasElement, opts: MatchOptions):
       if (old === faded) faded = null;
       old?.dispose();
       avatars.delete(ev.old);
-      avatars.set(ev.fresh, new AvatarView(scene, ev.fresh, () => sim.time));
+      avatars.set(ev.fresh, new AvatarView(scene, ev.fresh, () => sim.time, (h) => sim.combat.throwArmed(ev.fresh, h, sim.time)));
       if (watched === ev.old) watched = ev.fresh;
       return;
     }

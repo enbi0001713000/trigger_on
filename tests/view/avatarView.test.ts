@@ -4,13 +4,14 @@ import { AvatarView } from '../../src/view/avatarView';
 import { Combatant } from '../../src/sim/combatant';
 import { DEFAULT_RULES } from '../../src/data/rules';
 import { GEARS } from '../../src/data/gears';
+import type { Hand } from '../../src/core/types';
 import { makeFlatWorld, TEST_MEMBER } from '../sim/helpers';
 
-async function setup(loadout = TEST_MEMBER.loadout) {
+async function setup(loadout = TEST_MEMBER.loadout, armed?: (hand: Hand) => boolean) {
   const world = await makeFlatWorld();
   const c = new Combatant(world, { ...TEST_MEMBER, loadout }, { x: 3, y: 0, z: 4 }, DEFAULT_RULES);
   let t = 0;
-  const view = new AvatarView(world.scene, c, () => t);
+  const view = new AvatarView(world.scene, c, () => t, armed);
   return { c, view, setTime: (s: number) => (t = s) };
 }
 
@@ -143,5 +144,54 @@ describe('cloak view', () => {
     view.setCloakView(true);
     expect(view.parts.torso.visibility).toBe(1);
     expect(view.parts.torso.renderOutline).toBe(true);
+  });
+});
+
+describe('dagger throw', () => {
+  const dagger = { right: ['throwDagger', null, null, null], left: [null, null, null, null] } as const;
+  const loadout = { right: [...dagger.right], left: [...dagger.left] };
+
+  test('an armed dagger winds the arm up over the head and back', async () => {
+    let armed = true;
+    const { view } = await setup(loadout, (h) => armed && h === 'right');
+    view.update();
+    expect(view.pivots.armR.rotation.x).toBeLessThan(-Math.PI); // past straight up, so behind the head
+    expect(view.pivots.armR.rotation.y).toBe(0);
+    expect(view.blades.right.isEnabled()).toBe(true);
+    armed = false;
+    view.update();
+    expect(view.pivots.armR.rotation.x).toBeGreaterThan(-1); // back to the low hold
+  });
+
+  test('a throw swings the arm down forward and hides the dagger for 0.3 s', async () => {
+    const { c, view, setTime } = await setup(loadout);
+    c.thrownAt.right = 1;
+    c.hands.right.readyAt = 1 + GEARS.throwDagger.cooldown;
+    setTime(1.05);
+    view.update();
+    expect(view.pivots.armR.rotation.x).toBeLessThan(-2);
+    expect(view.pivots.armR.rotation.y).toBe(0);
+    expect(view.blades.right.isEnabled()).toBe(false);
+    setTime(1.2);
+    view.update();
+    expect(view.pivots.armR.rotation.x).toBeGreaterThan(-1.6);
+    expect(view.pivots.armR.rotation.x).toBeLessThan(-0.8);
+    expect(view.pivots.armR.rotation.y).toBe(0);
+    setTime(1.1);
+    view.update();
+    expect(view.blades.right.isEnabled()).toBe(false);
+    setTime(1.4);
+    view.update();
+    expect(view.blades.right.isEnabled()).toBe(true);
+  });
+
+  test('a slash after a throw sweeps sideways', async () => {
+    const { c, view, setTime } = await setup(loadout);
+    c.thrownAt.right = 0;
+    c.hands.right.readyAt = 2 + GEARS.throwDagger.cooldown; // slashed at t = 2
+    setTime(2.02);
+    view.update();
+    expect(view.pivots.armR.rotation.y).toBeGreaterThan(0);
+    expect(view.blades.right.isEnabled()).toBe(true);
   });
 });
