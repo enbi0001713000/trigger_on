@@ -37,12 +37,15 @@ const SPEAR_SHAFT = 1.5;
 const SPEAR_HEAD = 0.3;
 const SPEAR_GRIP = 0.4;
 /**
- * A drawn lance is held level and pointing forward at the waist; a thrust raises the arm toward LANCE_THRUST_PITCH
- * and slides the spear LANCE_PUSH forward and back over SWING_SEC. The wrist keeps the spear level throughout.
+ * A drawn lance is held forward at the waist, its tip raised LANCE_TILT and turned LANCE_INWARD toward the middle, so
+ * it shows from the camera behind the shoulder instead of hiding end-on behind the arm. A thrust raises the arm
+ * toward LANCE_THRUST_PITCH, levels the spear and slides it LANCE_PUSH forward and back over SWING_SEC.
  */
 const LANCE_HOLD_PITCH = -0.5;
 const LANCE_THRUST_PITCH = -1.1;
 const LANCE_PUSH = 0.5;
+const LANCE_TILT = 0.35;
+const LANCE_INWARD = 0.15;
 /** Pale blue-white; the glow layer haloes it in the same colour. */
 const BLADE_CORE = '#d6f0ff';
 /**
@@ -313,14 +316,18 @@ export class AvatarView {
     }
   }
 
-  /** The spear level and forward at the waist; a thrust extends the arm and pushes the spear out and back. */
+  /** The spear forward at the waist, tip raised; a thrust extends the arm, levels the spear and pushes it out and back. */
   private poseLance(hand: Hand, now: number): void {
     const pivot = this.pivots[ARM_OF[hand]];
+    const wrist = this.wrists[hand];
     const readyAt = this.c.hands[hand].readyAt;
     const k = (now - (readyAt - GEARS.lance.cooldown)) / SWING_SEC;
     const push = readyAt > 0 && k >= 0 && k <= 1 ? Math.sin(Math.PI * k) : 0;
     pivot.rotation.x = LANCE_HOLD_PITCH + (LANCE_THRUST_PITCH - LANCE_HOLD_PITCH) * push;
-    this.wrists[hand].rotation.x = -Math.PI / 2 - pivot.rotation.x;
+    // The wrist turns the spear toward the middle (z, applied first), then pitches it: arm and wrist together aim it
+    // forward, raised by LANCE_TILT at rest and level at full reach.
+    wrist.rotation.z = (hand === 'right' ? -1 : 1) * LANCE_INWARD;
+    wrist.rotation.x = -(Math.PI / 2 + LANCE_TILT * (1 - push)) - pivot.rotation.x;
     this.spears[hand].position.y = -LANCE_PUSH * push;
   }
 

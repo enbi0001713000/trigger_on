@@ -203,19 +203,21 @@ describe('dagger throw', () => {
 describe('lance', () => {
   const lance = (): Loadout => ({ right: ['lance', null, null, null], left: [null, null, null, null] });
 
-  test('a drawn lance is a level spear pointing forward, not the blade box', async () => {
+  test('a drawn lance is a spear held forward, tip a little raised and toward the middle, not the blade box', async () => {
     const { view } = await setup(lance());
     view.update();
     expect(view.blades.right.isEnabled()).toBe(false);
     expect(view.spears.right.isEnabled()).toBe(true);
     expect(view.spears.left.isEnabled()).toBe(false);
     const { tip, butt } = view.spearEnds('right');
-    // The figure stands at (3, 0, 4) facing +z; the shoulder is at z = 4.
-    expect(tip.z - 4).toBeGreaterThan(1);
-    expect(Math.abs(tip.y - 1.0)).toBeLessThan(0.35);
-    expect(Math.abs(tip.y - butt.y)).toBeLessThan(0.05); // level
-    expect(Math.abs(tip.x - butt.x)).toBeLessThan(0.05); // straight ahead
-    expect(butt.z).toBeLessThan(tip.z - 1.5);
+    // The figure stands at (3, 0, 4) facing +z; the shoulder is at z = 4. Seen from the camera behind the right
+    // shoulder, a spear lying straight ahead would hide end-on behind the arm.
+    expect(tip.z - 4).toBeGreaterThan(1.2);
+    expect(tip.z - butt.z).toBeGreaterThan(3 * Math.abs(tip.x - butt.x)); // mostly forward
+    expect(tip.y - butt.y).toBeGreaterThan(0.2); // tip raised
+    expect(tip.y - butt.y).toBeLessThan(0.9);
+    expect(tip.x).toBeLessThan(butt.x); // angled toward the middle
+    expect(tip.x).toBeGreaterThan(3 - 0.1);
   });
 
   test('a thrust pushes the spear straight forward and back, never sideways', async () => {
@@ -227,8 +229,8 @@ describe('lance', () => {
     view.update();
     const mid = view.spearEnds('right');
     expect(mid.tip.z).toBeGreaterThan(rest.z + 0.3);
-    expect(Math.abs(mid.tip.x - rest.x)).toBeLessThan(0.05);
-    expect(Math.abs(mid.tip.y - mid.butt.y)).toBeLessThan(0.05); // still level
+    expect(Math.abs(mid.tip.x - rest.x)).toBeLessThan(0.15);
+    expect(Math.abs(mid.tip.y - mid.butt.y)).toBeLessThan(0.1); // levelled at full reach
     expect(view.pivots.armR.rotation.y).toBe(0);
     setTime(2);
     view.update();
