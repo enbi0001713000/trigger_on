@@ -147,6 +147,8 @@ export interface Duel {
   /** A presses `hand` for exactly one tick. */
   press(hand: Hand): void;
   run(seconds: number): void;
+  /** Sim time of the next tick. */
+  now(): number;
   addAlly(opts: { at: Vec3 }): Combatant;
   runTrackMaxY(c: Combatant, seconds: number): number;
 }
@@ -259,6 +261,7 @@ export async function duel(opts: {
     run(seconds) {
       stepper.advanceSim(seconds);
     },
+    now: () => now,
     addAlly,
     runTrackMaxY(c, seconds) {
       let maxY = -Infinity;

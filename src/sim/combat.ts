@@ -236,6 +236,15 @@ export class CombatSystem {
     return GEARS.throwDagger.stock - back.filter((t) => t > now).length;
   }
 
+  /** True while a held dagger press would throw on release: held long enough, a dagger in hand, off cooldown. */
+  throwArmed(c: Combatant, hand: Hand, now: number): boolean {
+    if (c.isOut || usableGear(c.hands, hand, c.body, now) !== 'throwDagger') return false;
+    if (!(hand === 'right' ? c.intent.useRight : c.intent.useLeft)) return false;
+    const at = this.pressAt.get(`${c.id}:${hand}`);
+    if (at === undefined || now - at + 1e-9 < GEARS.throwDagger.holdSec) return false;
+    return now >= c.hands[hand].readyAt && this.daggersReady(c, hand, now) > 0;
+  }
+
   private handleDagger(c: Combatant, hand: Hand, pressed: boolean, released: boolean, now: number): void {
     const key = `${c.id}:${hand}`;
     const def = GEARS.throwDagger;
@@ -254,6 +263,7 @@ export class CombatSystem {
     }
     if (this.daggersReady(c, hand, now) <= 0 || !spendGauge(c.body, def.throwCost)) return;
     slot.readyAt = now + def.cooldown;
+    c.thrownAt[hand] = now;
     const back = (this.returns.get(key) ?? []).filter((t) => t > now);
     back.push(now + def.returnSec);
     this.returns.set(key, back);

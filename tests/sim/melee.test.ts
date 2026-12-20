@@ -113,3 +113,54 @@ test('a thrown dagger falls: aimed level at a 38 m target\u2019s head it hits lo
   expect(part).not.toBeNull();
   expect(part).not.toBe('head');
 }, T);
+
+test('a throw records thrownAt for that hand only; a slash leaves it', async () => {
+  const t = await duel({ dist: 30, A: ['throwDagger'] });
+  t.A.intent.yaw = Math.PI;
+  expect(t.A.thrownAt.right).toBe(-Infinity);
+  t.press('right');
+  t.run(0.4);
+  expect(t.A.thrownAt.right).toBe(-Infinity);
+  t.A.intent.useRight = true;
+  t.run(0.4);
+  t.A.intent.useRight = false;
+  const releaseAt = t.now();
+  t.run(0.05);
+  expect(t.combat.projectiles).toHaveLength(1);
+  expect(t.A.thrownAt.right).toBeCloseTo(releaseAt, 1);
+  expect(t.A.thrownAt.left).toBe(-Infinity);
+}, T);
+
+test('throwArmed is false with no dagger left, before 0.3 s, and after a switch away', async () => {
+  const t = await duel({ dist: 30, A: ['throwDagger', 'blade'] });
+  t.A.intent.yaw = Math.PI;
+  t.A.intent.useRight = true;
+  t.run(0.2);
+  expect(t.combat.throwArmed(t.A, 'right', t.now())).toBe(false);
+  t.run(0.15);
+  expect(t.combat.throwArmed(t.A, 'right', t.now())).toBe(true);
+  expect(t.combat.throwArmed(t.A, 'left', t.now())).toBe(false);
+  t.A.intent.useRight = false;
+  t.run(0.05);
+  expect(t.combat.throwArmed(t.A, 'right', t.now())).toBe(false);
+  // Second throw, then the stock is empty.
+  t.A.intent.useRight = true;
+  t.run(0.4);
+  t.A.intent.useRight = false;
+  t.run(0.05);
+  t.A.intent.useRight = true;
+  t.run(0.4);
+  expect(t.combat.daggersReady(t.A, 'right', t.now())).toBe(0);
+  expect(t.combat.throwArmed(t.A, 'right', t.now())).toBe(false);
+  t.A.intent.useRight = false;
+  t.run(0.05);
+  // Held through a switch to the blade: not armed.
+  const s = await duel({ dist: 30, A: ['throwDagger', 'blade'] });
+  s.A.intent.useRight = true;
+  s.run(0.1);
+  s.A.intent.switchRight = 1;
+  s.run(0.05);
+  s.A.intent.switchRight = null;
+  s.run(0.4);
+  expect(s.combat.throwArmed(s.A, 'right', s.now())).toBe(false);
+}, T);

@@ -47,6 +47,8 @@ export class Combatant {
   lastDamagedBy: string | null = null;
   /** Pellets per shooter volley (set from the intent each tick). */
   split: SplitCount = DEFAULT_SPLIT;
+  /** When each hand last threw a dagger (read by the view to play the throw). */
+  thrownAt: Record<Hand, number> = { right: -Infinity, left: -Infinity };
   /** Cloaked: hard to see beyond the cloak's reveal range. Toggled by the cloak in `cloakHand`. */
   cloaked = false;
   cloakHand: Hand | null = null;
