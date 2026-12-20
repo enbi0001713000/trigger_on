@@ -192,7 +192,7 @@ export class Hud {
     for (const hand of HANDS) {
       const slot = c.hands[hand];
       const h = this.hands[hand];
-      setText(h.label, handText(hand, slot.slots[slot.active], c.split, sim.combat.daggersReady(c, hand, now), sim.combat.chargeOf(c, hand, now)));
+      setText(h.label, handText(hand, slot.slots[slot.active], c.split, sim.combat.daggersReady(c, hand, now), sim.combat.chargeOf(c, hand, now), sim.combat.throwArmed(c, hand, now)));
       const armLost = c.body.limbs[hand === 'right' ? 'armR' : 'armL'].lost;
       setClass(h.label, 'is-disabled', armLost);
       const switching = now < slot.switchingUntil;

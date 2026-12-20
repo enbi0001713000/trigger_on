@@ -31,6 +31,13 @@ describe('screen text', () => {
     expect(handText('right', 'heavySniper', 4, 2, 0)).toBe('右手: 重狙撃銃');
   });
 
+  test('an armed dagger throw adds 投げ to the hand; nothing else does', () => {
+    expect(handText('right', 'throwDagger', undefined, 2, undefined, true)).toBe('右手: スローダガー 残り2 投げ');
+    expect(handText('right', 'throwDagger', undefined, 2, undefined, false)).toBe('右手: スローダガー 残り2');
+    expect(handText('right', 'throwDagger', undefined, 2)).toBe('右手: スローダガー 残り2');
+    expect(handText('left', 'blade', undefined, 2, undefined, true)).toBe('左手: ブレード');
+  });
+
   test('knock-out feed names who scored, or nobody', () => {
     expect(feedText('青-2', '赤部隊')).toBe('青-2 強制帰還（赤部隊に1点）');
     expect(feedText('黄-1', null)).toBe('黄-1 強制帰還');
