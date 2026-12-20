@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { chooseGear, decide, type DecisionInput } from '../../src/sim/ai/decide';
+import { chooseGear, chooseSplit, decide, type DecisionInput } from '../../src/sim/ai/decide';
 import type { Loadout } from '../../src/core/loadout';
 import type { Order } from '../../src/core/types';
 
@@ -61,4 +61,25 @@ test('chooseGear skips lost arms and two-handed gear without both arms', () => {
 test('low gauge without recent damage keeps fighting', () => {
   expect(decide({ ...base, gaugeRatio: 0.2, underFire: false, visibleEnemies: [{ id: 'a', dist: 20 }] })).toEqual({ mode: 'engage', targetId: 'a' });
   expect(decide({ ...base, gaugeRatio: 0.2, underFire: true, visibleEnemies: [{ id: 'a', dist: 20 }] }).mode).toBe('retreat');
+});
+
+test('chooseSplit: 8 below 15 m, 4 in between, 1 beyond 50 m, 1 against a shield', () => {
+  expect(chooseSplit(10, false)).toBe(8);
+  expect(chooseSplit(30, false)).toBe(4);
+  expect(chooseSplit(60, false)).toBe(1);
+  expect(chooseSplit(10, true)).toBe(1);
+});
+
+test('chooseGear: lance up close, dagger slash at 1.5 m and throw at 15 m, never the wire or cloak', () => {
+  const ok = { right: true, left: true };
+  const lancer: Loadout = { right: ['lance', 'straightShot', null, null], left: ['wire', 'cloak', null, null] };
+  expect(chooseGear(lancer, ok, 3)).toEqual({ hand: 'right', slot: 0 });
+  expect(chooseGear(lancer, ok, 1)).toEqual({ hand: 'right', slot: 0 });
+  expect(chooseGear(lancer, ok, 20)).toEqual({ hand: 'right', slot: 1 });
+  const dagger: Loadout = { right: ['straightShot', 'throwDagger', null, null], left: [null, null, null, null] };
+  expect(chooseGear(dagger, ok, 1.5)).toEqual({ hand: 'right', slot: 1 });
+  expect(chooseGear(dagger, ok, 15)).toEqual({ hand: 'right', slot: 1 });
+  expect(chooseGear(dagger, ok, 40)).toEqual({ hand: 'right', slot: 0 });
+  const support: Loadout = { right: ['wire', 'cloak', null, null], left: ['jumpPad', null, null, null] };
+  for (const d of [1, 10, 30, 80]) expect(chooseGear(support, ok, d)).toBeNull();
 });

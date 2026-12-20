@@ -38,8 +38,16 @@ const then = (root: HTMLElement, fn: () => void) => () => {
   fn();
 };
 
-/** The title: a difficulty choice (one pressed button of three) above 試合開始, which starts with that choice. */
-export function showTitle(root: HTMLElement, difficulty: Difficulty, onStart: (d: Difficulty) => void): void {
+export interface TitleMore {
+  onTraining: (d: Difficulty) => void;
+  onLoadout: (d: Difficulty) => void;
+}
+
+/**
+ * The title: a difficulty choice (one pressed button of three) above 試合開始, which starts with that choice,
+ * then 訓練場 and 装備編集. Each passes the chosen difficulty on.
+ */
+export function showTitle(root: HTMLElement, difficulty: Difficulty, onStart: (d: Difficulty) => void, more?: TitleMore): void {
   const p = screen(root, 'title');
   el('h1', 'screen-logo', p, TEXT.title);
   let chosen = difficulty;
@@ -57,15 +65,22 @@ export function showTitle(root: HTMLElement, difficulty: Difficulty, onStart: (d
     b.setAttribute('aria-pressed', String(d === chosen));
     return b;
   });
-  button(p, TEXT.start, then(root, () => onStart(chosen)), true).focus();
+  const actions = el('div', 'screen-actions', p);
+  button(actions, TEXT.start, then(root, () => onStart(chosen)), true).focus();
+  if (more) {
+    button(actions, TEXT.training, then(root, () => more.onTraining(chosen)));
+    button(actions, TEXT.loadout, then(root, () => more.onLoadout(chosen)));
+  }
   el('p', 'screen-controls', p, TEXT.controls);
 }
 
-export function showPause(root: HTMLElement, onResume: () => void, onQuit: () => void): void {
+/** With onLoadout (the training ground), the buttons read 続ける / 装備編集 / タイトルへ. */
+export function showPause(root: HTMLElement, onResume: () => void, onQuit: () => void, onLoadout?: () => void): void {
   const p = screen(root, 'pause');
   el('h2', 'screen-heading', p, TEXT.pause);
   const row = el('div', 'screen-buttons', p);
-  button(row, TEXT.resume, then(root, onResume), true);
+  button(row, onLoadout ? TEXT.resumeTraining : TEXT.resume, then(root, onResume), true);
+  if (onLoadout) button(row, TEXT.loadout, then(root, onLoadout));
   button(row, TEXT.toTitle, then(root, onQuit));
 }
 

@@ -4,10 +4,12 @@ import type { MatchEvent, MatchSim } from '../sim/match';
 import { GEARS } from '../data/gears';
 import type { CommandChoice } from './input';
 import { TEAM_COLORS } from './palette';
-import { TEXT, coreText, feedText, handText, remainingText } from './text';
+import { TEXT, coreText, feedText, handText, hitText, remainingText } from './text';
 import './hud.css';
 
 const FEED_SEC = 5;
+/** How long 「ワイヤーを張れません」 stays up. */
+const WIRE_REFUSED_SEC = 1.5;
 const FEED_MAX = 5;
 const HANDS: Hand[] = ['right', 'left'];
 const LIMBS: LimbId[] = ['armL', 'armR', 'legL', 'legR'];
@@ -61,12 +63,24 @@ export class Hud {
   private readonly off: () => void;
   private focus: Combatant;
   private feedDirty = true;
+  private readonly lastHit: HTMLDivElement;
+  private readonly cloakTag: HTMLDivElement;
+  private readonly wireTag: HTMLDivElement;
+  /** Until when the last refused wire of the focus is reported. */
+  private wireRefusedUntil = -Infinity;
+  private readonly training: boolean;
 
   constructor(
     root: HTMLElement,
     private readonly sim: MatchSim,
+    opts: { training?: boolean } = {},
   ) {
+    this.training = opts.training ?? false;
+    sim.wires.on((e) => {
+      if (e.c === this.focus) this.wireRefusedUntil = sim.time + WIRE_REFUSED_SEC;
+    });
     this.box = el('div', 'hud', root);
+    setClass(this.box, 'is-training', this.training);
     const top = el('div', 'hud-top', this.box);
     this.timer = el('div', 'hud-timer', top);
     this.score = el('ol', 'hud-score', top);
@@ -79,6 +93,9 @@ export class Hud {
       this.scoreRows.set(t.id, { row, total });
     }
     this.feed = el('ol', 'hud-feed', this.box);
+    this.lastHit = el('div', 'hud-lasthit', this.box);
+    this.cloakTag = el('div', 'hud-cloak', this.box);
+    this.wireTag = el('div', 'hud-cloak hud-wire', this.box);
     el('div', 'hud-crosshair', this.box);
     el('div', 'hud-scope', this.box);
 
@@ -168,11 +185,14 @@ export class Hud {
     this.selfPanel.style.setProperty('--team', TEAM_COLORS[c.team]);
     for (const limb of LIMBS) setClass(this.figure.querySelector(`[data-part="${limb}"]`)!, 'is-lost', c.body.limbs[limb].lost);
     setClass(this.figure, 'is-out', c.isOut);
+    setText(this.cloakTag, c.cloaked ? TEXT.cloaked : '');
+    const wireText = now < this.wireRefusedUntil ? TEXT.wireRefused : sim.wires.pending(c) ? TEXT.wirePending : '';
+    setText(this.wireTag, wireText);
 
     for (const hand of HANDS) {
       const slot = c.hands[hand];
       const h = this.hands[hand];
-      setText(h.label, handText(hand, slot.slots[slot.active]));
+      setText(h.label, handText(hand, slot.slots[slot.active], c.split, sim.combat.daggersReady(c, hand, now), sim.combat.chargeOf(c, hand, now), sim.combat.throwArmed(c, hand, now)));
       const armLost = c.body.limbs[hand === 'right' ? 'armR' : 'armL'].lost;
       setClass(h.label, 'is-disabled', armLost);
       const switching = now < slot.switchingUntil;
@@ -208,6 +228,13 @@ export class Hud {
   }
 
   private onEvent(ev: MatchEvent): void {
+    if (ev.type === 'damage') {
+      const { e } = ev;
+      if (this.training && e.attacker === this.sim.player() && e.victim !== e.attacker) {
+        setText(this.lastHit, hitText(e.victim.member.name, e.hit.part, e.outcome.gaugeDamage, e.outcome.becameOut));
+      }
+      return;
+    }
     if (ev.type !== 'out') return;
     const team = ev.credited ? (this.sim.setup.teams.find((t) => t.id === ev.credited)?.name ?? null) : null;
     this.feedItems.push({ text: feedText(ev.victim.member.name, team), until: ev.time + FEED_SEC });

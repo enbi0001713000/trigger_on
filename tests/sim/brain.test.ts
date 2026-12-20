@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import { AI_SKILLS } from '../../src/data/difficulty';
-import { cityDuelAI, cityTeam, crowdAroundPlayer, dist2D } from './helpers';
+import type { GearId } from '../../src/data/gears';
+import { aiVsDummy, cityDuelAI, cityTeam, crowdAroundPlayer, dist2D } from './helpers';
 
 test('move order: reaches within 3m of the point in 20s', async () => {
   const t = await cityTeam(1);
@@ -111,3 +112,175 @@ test('a capped enemy keeps going without errors', async () => {
   expect(onPlayer(t)).toBe(1);
   expect(t.brains.some((b) => b.mode === 'watch')).toBe(true);
 }, 120000);
+
+test('AI splits its shots by distance: 8 pellets inside 15 m, 4 beyond', async () => {
+  const t = await cityDuelAI(1, 12);
+  const seen = new Set<number>();
+  for (let i = 0; i < 30; i++) {
+    t.run(0.1);
+    if (t.brain.mode !== 'engage') continue;
+    const d = Math.hypot(t.me.feet.x - t.enemy.feet.x, t.me.feet.z - t.enemy.feet.z);
+    if (Math.abs(d - 15) < 0.7) continue;
+    expect(t.me.split).toBe(d < 15 ? 8 : 4);
+    seen.add(t.me.split);
+  }
+  expect(seen.has(8)).toBe(true);
+}, 120000);
+
+const L = (right: (GearId | null)[], left: (GearId | null)[] = []) => ({
+  right: [...right, null, null, null, null].slice(0, 4),
+  left: [...left, null, null, null, null].slice(0, 4),
+});
+
+test('AI with a lance closes in and thrusts from about 3 m', async () => {
+  const t = await cityDuelAI(1, 12, AI_SKILLS.hard, L(['lance']));
+  let thrustAt: number | null = null;
+  for (let i = 0; i < 60 && thrustAt === null; i++) {
+    t.run(0.1);
+    if (t.me.hands.right.readyAt > 0) thrustAt = Math.hypot(t.me.feet.x - t.enemy.feet.x, t.me.feet.z - t.enemy.feet.z);
+  }
+  expect(thrustAt).not.toBeNull();
+  expect(thrustAt!).toBeLessThan(4.2);
+  t.run(1);
+  // A chest-core thrust is a vital out, which leaves the gauge as it was.
+  expect(t.enemy.isOut || t.enemy.body.gauge < t.enemy.body.maxGauge).toBe(true);
+}, 120000);
+
+test('AI with a dagger throws at 15 m, holding at least 0.3 s', async () => {
+  const t = await cityDuelAI(1, 15, AI_SKILLS.hard, L(['throwDagger']));
+  let heldFrom: number | null = null;
+  let longest = 0;
+  for (let i = 0; i < 300; i++) {
+    t.run(1 / 60);
+    const now = i / 60;
+    if (t.me.intent.useRight) heldFrom ??= now;
+    else if (heldFrom !== null) {
+      longest = Math.max(longest, now - heldFrom);
+      heldFrom = null;
+    }
+  }
+  expect(longest).toBeGreaterThanOrEqual(0.3);
+  expect(t.enemy.body.gauge).toBeLessThan(t.enemy.body.maxGauge);
+}, 120000);
+
+test('AI lobs arc shots at an enemy it saw step behind a wall, and stops after 3 s', async () => {
+  const t = await aiVsDummy({ loadout: L(['arcShot', 'straightShot']), enemyAt: { x: 14, y: 0, z: 30 }, wallAtZ: 20 });
+  t.run(1.5); // spotted in the open
+  expect(t.brain.mode).toBe('engage');
+  t.enemy.teleport({ x: 0, y: 0, z: 30 }); // behind the wall
+  t.run(1);
+  expect(t.brain.mode).toBe('lob');
+  const before = t.me.body.gauge;
+  t.run(1);
+  expect(t.me.body.gauge).toBeLessThan(before); // it fires
+  expect(t.combat.projectiles.some((p) => p.gear === 'arcShot') || t.enemy.body.gauge < t.enemy.body.maxGauge).toBe(true);
+  t.run(1.5);
+  expect(t.brain.mode).not.toBe('lob');
+}, 120000);
+
+test('AI never lobs at an enemy in plain sight', async () => {
+  const t = await aiVsDummy({ loadout: L(['arcShot', 'straightShot']), enemyAt: { x: 0, y: 0, z: 30 } });
+  for (let i = 0; i < 20; i++) {
+    t.run(0.2);
+    expect(t.brain.mode).not.toBe('lob');
+  }
+}, 120000);
+
+const drawn = (c: { hands: { right: { slots: (string | null)[]; active: number } } }) => c.hands.right.slots[c.hands.right.active];
+
+test('AI picks the blast shot against a shielding target at 20 m', async () => {
+  const t = await aiVsDummy({
+    loadout: { right: ['straightShot', 'blastShot', null, null], left: [null, null, null, null] },
+    enemyAt: { x: 0, y: 0, z: 20 },
+    enemyLoadout: { right: [null, null, null, null], left: ['shield', null, null, null] },
+  });
+  t.enemy.intent.useLeft = true;
+  t.enemy.body.maxGauge = t.enemy.body.gauge = 1e6; // stays up for the whole test
+  t.run(2);
+  expect(t.brain.mode).toBe('engage');
+  expect(drawn(t.me)).toBe('blastShot');
+});
+
+test('AI keeps the straight shot against an open target at 20 m', async () => {
+  const t = await aiVsDummy({
+    loadout: { right: ['straightShot', 'blastShot', null, null], left: [null, null, null, null] },
+    enemyAt: { x: 0, y: 0, z: 20 },
+  });
+  t.enemy.body.maxGauge = t.enemy.body.gauge = 1e6;
+  t.run(2);
+  expect(t.brain.mode).toBe('engage');
+  expect(drawn(t.me)).toBe('straightShot');
+});
+
+test('AI picks the blast shot against a target standing 1 m in front of a wall', async () => {
+  const t = await aiVsDummy({
+    loadout: { right: ['straightShot', 'blastShot', null, null], left: [null, null, null, null] },
+    enemyAt: { x: 0, y: 0, z: 20 },
+    wallAtZ: 21.5,
+  });
+  t.enemy.body.maxGauge = t.enemy.body.gauge = 1e6;
+  t.run(2);
+  expect(t.brain.mode).toBe('engage');
+  expect(drawn(t.me)).toBe('blastShot');
+});
+
+test('AI with a heavy rifle charges about 1 s before firing at a still target', async () => {
+  const t = await aiVsDummy({
+    loadout: { right: ['heavySniper', null, null, null], left: [null, null, null, null] },
+    enemyAt: { x: 0, y: 0, z: 70 },
+  });
+  t.enemy.body.maxGauge = t.enemy.body.gauge = 1e6;
+  const holds: number[] = [];
+  const rounds = new Set<number>();
+  let since: number | null = null;
+  for (let i = 0; i < 6 * 60; i++) {
+    t.run(1 / 60);
+    for (const p of t.combat.projectiles) if (p.gear === 'heavySniper') rounds.add(p.id);
+    const down = t.me.intent.useRight;
+    if (down && since === null) since = i;
+    if (!down && since !== null) {
+      holds.push((i - since) / 60);
+      since = null;
+    }
+  }
+  expect(holds.length).toBeGreaterThan(0);
+  for (const h of holds) {
+    expect(h).toBeGreaterThanOrEqual(1.0);
+    expect(h).toBeLessThan(1.35);
+  }
+  expect(rounds.size).toBe(holds.length); // every hold fired a round (none wasted on the cooldown)
+});
+
+test('spotting a cloaked enemy at 10 m takes twice the spot time', async () => {
+  const t = await aiVsDummy({
+    loadout: { right: ['straightShot', null, null, null], left: [null, null, null, null] },
+    enemyAt: { x: 0, y: 0, z: 10 },
+    enemyLoadout: { right: [null, null, null, null], left: ['cloak', null, null, null] },
+    skill: AI_SKILLS.easy,
+  });
+  t.me.order = { kind: 'move', point: t.me.feet };
+  t.enemy.cloaked = true;
+  t.enemy.cloakHand = 'left';
+  t.run(1.2);
+  expect(t.brain.spotted('red-1')).toBe(false); // easy spots in 0.8 s, a cloaked enemy in 1.6 s
+  t.run(0.6);
+  expect(t.brain.spotted('red-1')).toBe(true);
+});
+
+test('AI cloaks while seeking a target above half gauge; attacking ends it', async () => {
+  const t = await aiVsDummy({
+    loadout: { right: ['straightShot', null, null, null], left: ['cloak', null, null, null] },
+    enemyAt: { x: 0, y: 0, z: 25 },
+    wallAtZ: 12,
+  });
+  t.enemy.body.maxGauge = t.enemy.body.gauge = 1e6;
+  t.me.order = { kind: 'focus', targetId: 'red-1' };
+  t.run(1);
+  expect(t.brain.mode).toBe('seekTarget');
+  expect(t.me.cloaked).toBe(true);
+  const f = t.me.feet; // steps out 6 m in front of the AI
+  t.enemy.teleport({ x: f.x + Math.sin(t.me.yaw) * 6, y: 0, z: f.z + Math.cos(t.me.yaw) * 6 });
+  t.run(2);
+  expect(t.brain.mode).toBe('engage');
+  expect(t.me.cloaked).toBe(false);
+});

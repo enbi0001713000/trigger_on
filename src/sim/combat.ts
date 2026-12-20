@@ -3,6 +3,7 @@ import { raycastBody, segmentDisc } from '../core/hitGeometry';
 import { usableGear } from '../core/loadout';
 import type { Rng } from '../core/rng';
 import { forward, type Hand, type PartId, type Vec3 } from '../core/types';
+import { blastRadiusFor, pelletDamage, splitPattern } from '../core/split';
 import { GEARS, type GearId } from '../data/gears';
 import type { MatchRules } from '../data/rules';
 import type { Combatant } from './combatant';
@@ -33,6 +34,23 @@ export interface Projectile {
   travelled: number;
   targetId: string | null;
   alive: boolean;
+  /** Damage of this one pellet or round, fixed when it is fired. */
+  damage: number;
+  /** m/s² downward; 0 flies straight. */
+  gravity: number;
+  /** Path length after which it vanishes. */
+  range: number;
+  /** A blast pellet's radius, fixed when it is fired; absent for pellets that do not explode. */
+  blastR?: number;
+  /** Flies through shields (the heavy rifle's round). */
+  pierce?: boolean;
+}
+
+/** A blast that went off: drawn by the view, pruned after BLAST_LIFE seconds. */
+export interface Blast {
+  pos: Vec3;
+  r: number;
+  time: number;
 }
 
 /** A shield disc. Task 9 supplies these. */
@@ -61,6 +79,9 @@ const BLADE_DELAY = 0.15;
 const BLADE_SHOULDER_Y = 1.45;
 const BLADE_HALF_ARC_RAYS = 3; // 7 rays in all
 const FLASH_LIFE = 0.3;
+const BLAST_LIFE = 0.4;
+/** A blast's centre sits this far back along the pellet's flight from what it struck, so a wall face hurts what is in front of it. */
+const BLAST_PULLBACK = 0.15;
 const DEG = Math.PI / 180;
 
 const add = (p: Vec3, q: Vec3): Vec3 => ({ x: p.x + q.x, y: p.y + q.y, z: p.z + q.z });
@@ -93,14 +114,22 @@ type SegmentHit =
 
 interface PendingSwing {
   owner: Combatant;
+  gear: GearId;
   at: number;
 }
 
 export class CombatSystem {
   readonly projectiles: Projectile[] = [];
   readonly flashes: Flash[] = [];
+  readonly blasts: Blast[] = [];
   private nextId = 1;
   private swings: PendingSwing[] = [];
+  /** Throwing dagger: when each hand's press began, keyed `id:hand`. */
+  private readonly pressAt = new Map<string, number>();
+  /** Throwing dagger: when each thrown dagger comes back, keyed `id:hand`. */
+  private readonly returns = new Map<string, number[]>();
+  /** When each id:hand started charging a heavy rifle. */
+  private readonly charges = new Map<string, number>();
 
   constructor(
     private readonly world: World,
@@ -110,33 +139,155 @@ export class CombatSystem {
     private readonly hooks: CombatHooks,
   ) {}
 
-  /** Fires the hand's attack gear on the press edge, if it is usable, off cooldown and affordable. Support gear is ignored here. */
-  handleUse(c: Combatant, hand: Hand, pressed: boolean, _held: boolean, now: number, all: Combatant[]): void {
-    if (!pressed || c.isOut) return;
+  /**
+   * Fires the hand's attack gear on the press edge, if it is usable, off cooldown and affordable. Support gear is
+   * ignored here. The throwing dagger acts on the release instead: a short press slashes, a long one throws.
+   */
+  handleUse(c: Combatant, hand: Hand, pressed: boolean, _held: boolean, now: number, all: Combatant[], released = false): void {
+    if (c.isOut) return;
     const gear = usableGear(c.hands, hand, c.body, now);
+    const key = `${c.id}:${hand}`;
+    if (!gear || GEARS[gear].chargeSec <= 0) this.charges.delete(key);
     if (!gear) return;
     const def = GEARS[gear];
     if (def.kind === 'support') return;
+    if (gear === 'throwDagger') {
+      this.handleDagger(c, hand, pressed, released, now);
+      return;
+    }
+    if (def.chargeSec > 0) {
+      this.handleCharge(c, hand, gear, pressed, released, now);
+      return;
+    }
+    if (!pressed) return;
     const slot = c.hands[hand];
     if (now < slot.readyAt) return;
     if (!spendGauge(c.body, def.cost)) return;
     slot.readyAt = now + def.cooldown;
 
     const eye = c.eye;
-    this.hooks.onShot({ shooter: c, gear, from: eye, time: now });
+    this.fired({ shooter: c, gear, from: eye, time: now });
     if (def.kind === 'melee') {
-      this.swings.push({ owner: c, at: now + BLADE_DELAY });
+      this.swings.push({ owner: c, gear, at: now + BLADE_DELAY });
+      if (def.slowSec > 0) c.slow(def.slowSec, def.slowFactor);
     } else if (def.kind === 'shooter') {
       this.spawnPellets(c, gear, eye, all);
     } else if (def.kind === 'sniper') {
-      this.fireSniper(c, gear, eye, now, all);
+      this.spawnRound(c, gear, eye, def.damage);
     }
+  }
+
+  /**
+   * A charged gear (the heavy rifle): the press starts a charge when the hand is off cooldown, and the release
+   * fires if the gauge pays. Under half a charge the round does half damage.
+   */
+  private handleCharge(c: Combatant, hand: Hand, gear: GearId, pressed: boolean, released: boolean, now: number): void {
+    const def = GEARS[gear];
+    const key = `${c.id}:${hand}`;
+    const slot = c.hands[hand];
+    if (pressed && now >= slot.readyAt) this.charges.set(key, now);
+    if (!released) return;
+    const start = this.charges.get(key);
+    this.charges.delete(key);
+    if (start === undefined || !spendGauge(c.body, def.cost)) return;
+    slot.readyAt = now + def.cooldown;
+    const k = Math.min(1, (now - start) / def.chargeSec);
+    const eye = c.eye;
+    this.fired({ shooter: c, gear, from: eye, time: now });
+    this.spawnRound(c, gear, eye, k < 0.5 ? def.damage / 2 : def.damage);
+  }
+
+  /** How far `c`'s `hand` has charged its heavy rifle: 0…1, and 0 when it is not charging. */
+  chargeOf(c: Combatant, hand: Hand, now: number): number {
+    const start = this.charges.get(`${c.id}:${hand}`);
+    const gear = usableGear(c.hands, hand, c.body, now);
+    if (start === undefined || !gear || GEARS[gear].chargeSec <= 0) return 0;
+    return Math.min(1, (now - start) / GEARS[gear].chargeSec);
+  }
+
+  /** One sniper round: straight, fast, no gravity. */
+  private spawnRound(c: Combatant, gear: GearId, eye: Vec3, damage: number): void {
+    const def = GEARS[gear];
+    this.projectiles.push({
+      id: this.nextId++,
+      owner: c,
+      gear,
+      pos: { ...eye },
+      vel: scale(forward(c.yaw, c.pitch), def.projectileSpeed),
+      travelled: 0,
+      targetId: null,
+      alive: true,
+      damage,
+      gravity: 0,
+      range: def.range,
+      ...(def.pierceShield ? { pierce: true } : {}),
+    });
+  }
+
+  /** An attack went off: it ends the shooter's cloak, and others may hear it. */
+  private fired(e: ShotEvent): void {
+    e.shooter.uncloak();
+    this.hooks.onShot(e);
+  }
+
+  /** Daggers in hand: the stock less those thrown that have not come back yet. */
+  daggersReady(c: Combatant, hand: Hand, now: number): number {
+    const back = this.returns.get(`${c.id}:${hand}`) ?? [];
+    return GEARS.throwDagger.stock - back.filter((t) => t > now).length;
+  }
+
+  /** True while a held dagger press would throw on release: held long enough, a dagger in hand, off cooldown, paid for. */
+  throwArmed(c: Combatant, hand: Hand, now: number): boolean {
+    if (c.isOut || usableGear(c.hands, hand, c.body, now) !== 'throwDagger') return false;
+    if (c.body.gauge <= GEARS.throwDagger.throwCost) return false;
+    if (!(hand === 'right' ? c.intent.useRight : c.intent.useLeft)) return false;
+    const at = this.pressAt.get(`${c.id}:${hand}`);
+    if (at === undefined || now - at + 1e-9 < GEARS.throwDagger.holdSec) return false;
+    return now >= c.hands[hand].readyAt && this.daggersReady(c, hand, now) > 0;
+  }
+
+  private handleDagger(c: Combatant, hand: Hand, pressed: boolean, released: boolean, now: number): void {
+    const key = `${c.id}:${hand}`;
+    const def = GEARS.throwDagger;
+    if (pressed) this.pressAt.set(key, now);
+    if (!released) return;
+    const at = this.pressAt.get(key);
+    this.pressAt.delete(key);
+    const slot = c.hands[hand];
+    if (at === undefined || now < slot.readyAt) return;
+    const eye = c.eye;
+    if (now - at + 1e-9 < def.holdSec) {
+      slot.readyAt = now + def.cooldown;
+      this.fired({ shooter: c, gear: 'throwDagger', from: eye, time: now });
+      this.swings.push({ owner: c, gear: 'throwDagger', at: now + BLADE_DELAY });
+      return;
+    }
+    if (this.daggersReady(c, hand, now) <= 0 || !spendGauge(c.body, def.throwCost)) return;
+    slot.readyAt = now + def.cooldown;
+    c.thrownAt[hand] = now;
+    const back = (this.returns.get(key) ?? []).filter((t) => t > now);
+    back.push(now + def.returnSec);
+    this.returns.set(key, back);
+    this.fired({ shooter: c, gear: 'throwDagger', from: eye, time: now });
+    this.projectiles.push({
+      id: this.nextId++,
+      owner: c,
+      gear: 'throwDagger',
+      pos: { ...eye },
+      vel: scale(forward(c.yaw, c.pitch), def.throwSpeed),
+      travelled: 0,
+      targetId: null,
+      alive: true,
+      damage: def.throwDamage,
+      gravity: def.gravity,
+      range: def.throwRange,
+    });
   }
 
   tick(dt: number, now: number, all: Combatant[]): void {
     const due = this.swings.filter((s) => s.at <= now);
     this.swings = this.swings.filter((s) => s.at > now);
-    for (const s of due) if (!s.owner.isOut) this.resolveSwing(s.owner, now, all);
+    for (const s of due) if (!s.owner.isOut) this.resolveSwing(s.owner, s.gear, now, all);
 
     for (const p of this.projectiles) {
       // Shots in flight stay live after the shooter goes out.
@@ -144,6 +295,7 @@ export class CombatSystem {
     }
     for (let i = this.projectiles.length - 1; i >= 0; i--) if (!this.projectiles[i].alive) this.projectiles.splice(i, 1);
     for (let i = this.flashes.length - 1; i >= 0; i--) if (now - this.flashes[i].time > FLASH_LIFE) this.flashes.splice(i, 1);
+    for (let i = this.blasts.length - 1; i >= 0; i--) if (now - this.blasts[i].time > BLAST_LIFE) this.blasts.splice(i, 1);
   }
 
   /**
@@ -181,10 +333,8 @@ export class CombatSystem {
 
   private spawnPellets(c: Combatant, gear: GearId, eye: Vec3, all: Combatant[]): void {
     const def = GEARS[gear];
-    const s = def.spreadDeg * DEG;
-    // Diamond: right, left, up, down of the aim.
-    const offsets: [number, number][] =
-      def.pellets === 4 ? [[s, 0], [-s, 0], [0, s], [0, -s]] : Array.from({ length: def.pellets }, () => [0, 0]);
+    const n = c.split;
+    const offsets = splitPattern(n, def.spreadDeg * DEG);
     const targetId = def.homingTurnDegPerSec > 0 ? this.lockTarget(c, eye, def.lockConeDeg, all) : null;
     for (const [dy, dp] of offsets) {
       const dir = forward(c.yaw + dy, c.pitch + dp);
@@ -197,6 +347,10 @@ export class CombatSystem {
         travelled: 0,
         targetId,
         alive: true,
+        damage: pelletDamage(def.damage, n),
+        gravity: def.gravity,
+        range: def.range,
+        ...(def.blastRadius > 0 ? { blastR: blastRadiusFor(def.blastRadius, n) } : {}),
       });
     }
   }
@@ -211,6 +365,7 @@ export class CombatSystem {
       const to = sub(e.chest, eye);
       const d = len(to);
       if (d < 1e-6 || dot(to, aim) / d < cosCone) continue;
+      if (e.cloaked && d > GEARS.cloak.revealRange) continue;
       if (this.world.raycast(eye, e.chest).hit) continue;
       if (!best || d < best.d) best = { id: e.id, d };
     }
@@ -219,6 +374,7 @@ export class CombatSystem {
 
   private moveProjectile(p: Projectile, dt: number, now: number, all: Combatant[]): void {
     const def = GEARS[p.gear];
+    if (p.gravity > 0) p.vel = { x: p.vel.x, y: p.vel.y - p.gravity * dt, z: p.vel.z };
     const speed = len(p.vel);
     if (p.targetId) {
       const target = all.find((e) => e.id === p.targetId);
@@ -232,7 +388,7 @@ export class CombatSystem {
       }
     }
     let stepLen = speed * dt;
-    const remaining = def.range - p.travelled;
+    const remaining = p.range - p.travelled;
     let expire = false;
     if (stepLen >= remaining) {
       stepLen = Math.max(0, remaining);
@@ -240,46 +396,63 @@ export class CombatSystem {
     }
     const from = p.pos;
     const to = add(from, scale(p.vel, stepLen / speed));
-    const hit = this.firstHit(p.owner, from, to, all);
+    const hit = this.firstHit(p.owner, from, to, all, p.pierce ?? false);
     if (hit) {
       p.alive = false;
       p.pos = lerp(from, to, hit.t);
-      this.resolveHit(p.owner, p.gear, hit, now);
+      if (p.blastR !== undefined) this.explode(p, now, all);
+      else this.resolveHit(p.owner, p.gear, hit, now, p.damage);
       return;
     }
     p.pos = to;
     p.travelled += stepLen;
-    if (expire) p.alive = false;
-  }
-
-  private fireSniper(c: Combatant, gear: GearId, eye: Vec3, now: number, all: Combatant[]): void {
-    const def = GEARS[gear];
-    const to = add(eye, scale(forward(c.yaw, c.pitch), def.range));
-    const hit = this.firstHit(c, eye, to, all);
-    const end = hit ? lerp(eye, to, hit.t) : to;
-    this.flashes.push({ from: eye, to: end, time: now, gear });
-    if (hit) this.resolveHit(c, gear, hit, now);
+    if (expire) {
+      p.alive = false;
+      if (p.blastR !== undefined) this.explode(p, now, all);
+    }
   }
 
   /**
-   * The blade sweeps 7 rays from shoulder height across ±arcDeg/2 of the aim. Rays aim where the eye's
-   * line of sight is at blade reach, so the centre ray strikes what the player aims at. Each enemy takes
-   * one hit: from the ray nearest the centre that reaches it.
+   * A blast pellet goes off at `p.pos`. Every enemy of its shooter whose chest is within the radius, in clear
+   * line of the centre, takes the pellet's damage, down to half at the edge, to the torso: never vital or lethal,
+   * and never stopped by a shield.
    */
-  private resolveSwing(c: Combatant, now: number, all: Combatant[]): void {
-    const def = GEARS.blade;
+  private explode(p: Projectile, now: number, all: Combatant[]): void {
+    const r = p.blastR!;
+    const speed = len(p.vel);
+    const centre = speed > 1e-6 ? sub(p.pos, scale(p.vel, BLAST_PULLBACK / speed)) : p.pos;
+    this.blasts.push({ pos: centre, r, time: now });
+    const attacker = p.owner;
+    for (const e of all) {
+      if (e.isOut || e.team === attacker.team) continue;
+      const chest = e.chest;
+      const d = len(sub(chest, centre));
+      if (d > r || this.world.raycast(centre, chest).hit) continue;
+      const damage = p.damage * (1 - (0.5 * d) / r);
+      this.applyHitTo(e, attacker, { part: 'torso', vitalCore: false, damage, lethal: false, attackerId: attacker.id, attackerTeam: attacker.team }, now);
+    }
+  }
+
+  /**
+   * A swing sweeps rays from shoulder height across ±arcDeg/2 of the aim: 7 for a wide swing, 3 for the lance's
+   * narrow thrust. Rays aim where the eye's line of sight is at the gear's reach, so the centre ray strikes what
+   * the player aims at. Each enemy takes one hit: from the ray nearest the centre that reaches it.
+   */
+  private resolveSwing(c: Combatant, gear: GearId, now: number, all: Combatant[]): void {
+    const def = GEARS[gear];
+    const halfRays = def.arcDeg >= 60 ? BLADE_HALF_ARC_RAYS : 1;
     const f = c.feet;
     const shoulder = { x: f.x, y: f.y + BLADE_SHOULDER_Y, z: f.z };
     const aimPoint = add(c.eye, scale(forward(c.yaw, c.pitch), def.range));
     const centre = yawPitchOf(sub(aimPoint, shoulder));
     const half = (def.arcDeg / 2) * DEG;
     const order = [0];
-    for (let i = 1; i <= BLADE_HALF_ARC_RAYS; i++) order.push(i, -i);
+    for (let i = 1; i <= halfRays; i++) order.push(i, -i);
     const struck = new Set<string>();
     let blocked = false;
     let flashTo = add(shoulder, scale(forward(centre.yaw, centre.pitch), def.range));
     for (const i of order) {
-      const dir = forward(centre.yaw + (half * i) / BLADE_HALF_ARC_RAYS, centre.pitch);
+      const dir = forward(centre.yaw + (half * i) / halfRays, centre.pitch);
       const end = add(shoulder, scale(dir, def.range));
       const hit = this.firstHit(c, shoulder, end, all);
       if (!hit) continue;
@@ -287,23 +460,26 @@ export class CombatSystem {
         if (struck.has(hit.victim.id)) continue;
         struck.add(hit.victim.id);
         if (i === 0) flashTo = lerp(shoulder, end, hit.t);
-        this.resolveHit(c, 'blade', hit, now);
+        this.resolveHit(c, gear, hit, now);
       } else if (hit.kind === 'blocker' && !blocked && !struck.has(hit.blocker.owner.id)) {
         blocked = true;
         struck.add(hit.blocker.owner.id);
-        this.resolveHit(c, 'blade', hit, now);
+        this.resolveHit(c, gear, hit, now);
       }
     }
-    this.flashes.push({ from: shoulder, to: flashTo, time: now, gear: 'blade' });
+    this.flashes.push({ from: shoulder, to: flashTo, time: now, gear });
   }
 
-  /** Blockers, then enemy bodies, then terrain: whichever the segment meets first. Teammates are passed through. */
-  private firstHit(attacker: Combatant, from: Vec3, to: Vec3, all: Combatant[]): SegmentHit | null {
+  /**
+   * Blockers (unless ignored), then enemy bodies, then terrain: whichever the segment meets first. Teammates are
+   * passed through.
+   */
+  private firstHit(attacker: Combatant, from: Vec3, to: Vec3, all: Combatant[], ignoreBlockers = false): SegmentHit | null {
     let best: SegmentHit | null = null;
     const consider = (h: SegmentHit) => {
       if (!best || h.t < best.t) best = h;
     };
-    for (const b of this.hooks.blockers()) {
+    for (const b of ignoreBlockers ? [] : this.hooks.blockers()) {
       if (b.owner.team === attacker.team || b.owner.isOut) continue;
       const t = segmentDisc(from, to, b.center, b.normal, b.r);
       if (t !== null) consider({ kind: 'blocker', t, blocker: b });
@@ -318,17 +494,17 @@ export class CombatSystem {
     return best;
   }
 
-  private resolveHit(attacker: Combatant, gear: GearId, hit: SegmentHit, now: number): void {
+  private resolveHit(attacker: Combatant, gear: GearId, hit: SegmentHit, now: number, damage = GEARS[gear].damage): void {
     const def = GEARS[gear];
     if (hit.kind === 'terrain') return;
     if (hit.kind === 'blocker') {
-      this.hitShield(hit.blocker, attacker, def.damage, now);
+      this.hitShield(hit.blocker, attacker, damage, now);
       return;
     }
     this.applyHitTo(
       hit.victim,
       attacker,
-      { part: hit.part, vitalCore: hit.vitalCore, damage: def.damage, lethal: def.lethal, attackerId: attacker.id, attackerTeam: attacker.team },
+      { part: hit.part, vitalCore: hit.vitalCore, damage, lethal: def.lethal, attackerId: attacker.id, attackerTeam: attacker.team },
       now,
     );
   }

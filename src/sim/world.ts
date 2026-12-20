@@ -15,6 +15,8 @@ export const GRAVITY_Y = -20;
 /** Collision layers: world raycasts see only static geometry; characters collide with statics, not each other. */
 export const LAYER_STATIC = 1;
 export const LAYER_CHARACTER = 2;
+/** Wires: characters stand on them; shots and sight (world raycasts) pass through. */
+export const LAYER_WIRE = 4;
 const STATIC_ONLY = { membership: LAYER_STATIC, collideWith: LAYER_STATIC };
 
 export interface WorldDeps {

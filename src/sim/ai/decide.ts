@@ -1,9 +1,13 @@
+import type { SplitCount } from '../../core/split';
 import type { Loadout } from '../../core/loadout';
 import type { Hand, Order, Vec3 } from '../../core/types';
 import { GEARS, type GearId } from '../../data/gears';
 
-/** 'watch': held back by the cap on enemies engaging the player; faces the player without firing (set by Brain). */
-export type Mode = 'engage' | 'retreat' | 'regroup' | 'holdPoint' | 'seekTarget' | 'investigate' | 'patrol' | 'watch';
+/**
+ * 'watch': held back by the cap on enemies engaging the player; faces the player without firing (set by Brain).
+ * 'lob': arc shots at where a hidden enemy was last seen (set by Brain).
+ */
+export type Mode = 'engage' | 'retreat' | 'regroup' | 'holdPoint' | 'seekTarget' | 'investigate' | 'patrol' | 'watch' | 'lob';
 
 export interface DecisionInput {
   gaugeRatio: number;
@@ -47,19 +51,37 @@ export function decide(i: DecisionInput): { mode: Mode; targetId: string | null 
 }
 
 /** Distance bands, checked in order. */
+/** First fit wins. Wire, cloak and arc shot are never picked by distance. */
 const BANDS: { gear: GearId; fits: (d: number) => boolean }[] = [
+  { gear: 'throwDagger', fits: (d) => d <= 1.8 },
   { gear: 'blade', fits: (d) => d <= 3.5 },
+  { gear: 'lance', fits: (d) => d <= 4.5 },
   { gear: 'sniperRifle', fits: (d) => d >= 40 },
+  { gear: 'fastSniper', fits: (d) => d >= 40 },
+  { gear: 'heavySniper', fits: (d) => d >= 40 },
+  { gear: 'throwDagger', fits: (d) => d >= 4 && d <= 25 },
   { gear: 'straightShot', fits: (d) => d <= 90 },
   { gear: 'homingShot', fits: (d) => d <= 80 },
+  { gear: 'blastShot', fits: (d) => d <= 60 },
 ];
 
-/** The hand and slot holding a gear that suits `dist`, preferring the right hand; null if none. */
+/**
+ * The hand and slot holding a gear that suits `dist`, preferring the right hand; null if none. `prefer` is tried
+ * first when it is held and the target is 10–50 m away.
+ */
 export function chooseGear(
   slots: Loadout,
   armOk: { right: boolean; left: boolean },
   dist: number,
+  prefer: GearId | null = null,
 ): { hand: Hand; slot: number } | null {
+  if (prefer && dist >= 10 && dist <= 50 && !(GEARS[prefer].twoHanded && !(armOk.right && armOk.left))) {
+    for (const hand of ['right', 'left'] as const) {
+      if (!armOk[hand]) continue;
+      const slot = slots[hand].indexOf(prefer);
+      if (slot >= 0) return { hand, slot };
+    }
+  }
   for (const band of BANDS) {
     if (!band.fits(dist)) continue;
     if (GEARS[band.gear].twoHanded && !(armOk.right && armOk.left)) continue;
@@ -70,4 +92,11 @@ export function chooseGear(
     }
   }
   return null;
+}
+
+/** Pellets per volley for the AI: many up close, one far away or against a raised shield. */
+export function chooseSplit(dist: number, targetShielding: boolean): SplitCount {
+  if (targetShielding || dist > 50) return 1;
+  if (dist < 15) return 8;
+  return 4;
 }

@@ -11,6 +11,23 @@ describe('InputState', () => {
     expect(i.moveX).toBeCloseTo(Math.SQRT1_2);
   });
 
+  test('the wheel moves the split 4 → 8 and stops; down goes to 1 and stops', () => {
+    const s = new InputState();
+    expect(s.toIntent(0).split).toBe(4);
+    s.scrollWheel(-100);
+    expect(s.toIntent(0).split).toBe(8);
+    s.scrollWheel(-100);
+    expect(s.toIntent(0).split).toBe(8);
+    s.scrollWheel(100);
+    s.scrollWheel(100);
+    s.scrollWheel(100);
+    expect(s.toIntent(0).split).toBe(1);
+    s.scrollWheel(100);
+    expect(s.toIntent(0).split).toBe(1);
+    s.scrollWheel(0);
+    expect(s.toIntent(0).split).toBe(1);
+  });
+
   test('mouse moves yaw and clamps pitch', () => {
     const s = new InputState();
     s.mouseMove(400, -10000);
@@ -173,5 +190,18 @@ describe('resolveCommand', () => {
     const hidden = mk('red-1', 'red', 10, 20); // behind the box
     const all = [me, hidden];
     expect(resolveCommand('focus', { world, from: me.eye, dir: { x: 0, y: 0, z: 1 }, self: me, all })).toBeNull();
+  });
+});
+
+describe('grab key', () => {
+  test('F sets grab for one frame', () => {
+    const s = new InputState();
+    expect(s.toIntent(0).grab).toBe(false);
+    s.keyDown('KeyF', 0);
+    expect(s.toIntent(0).grab).toBe(true);
+    expect(s.toIntent(0).grab).toBe(false); // held, but only the press grabs
+    s.keyUp('KeyF', 0);
+    s.keyDown('KeyF', 0);
+    expect(s.toIntent(0).grab).toBe(true);
   });
 });

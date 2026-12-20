@@ -10,9 +10,12 @@ import type { TeamDef } from '../data/teams';
 import { Brain } from './ai/brain';
 import type { AiSkill } from './ai/perception';
 import { buildCityStatics, planCity, type CityPlan, type CityStatics } from './cityMap';
+import { buildTrainingStatics } from './trainingMap';
+import { TRAINING_DUMMIES, TRAINING_PLAYER, type DummyDef } from '../data/training';
 import { CombatSystem, type DamageEvent } from './combat';
 import { Combatant } from './combatant';
 import { GearInput } from './gearInput';
+import { WireSystem } from './wires';
 import { pickSpawnPoints } from './spawn';
 import { FixedStepper } from './stepper';
 import { SupportSystem } from './support';
@@ -28,6 +31,8 @@ export interface MatchSetup {
   rules: MatchRules;
   /** Enemy squads' AI strength. The player's squad always uses 'normal'. */
   difficulty: Difficulty;
+  /** 'training': the training ground (no AI, no end, scripted dummies that come back). Default 'match'. */
+  mode?: 'match' | 'training';
 }
 
 export interface MatchResult {
@@ -39,14 +44,27 @@ export interface MatchResult {
 export type MatchEvent =
   | { type: 'damage'; e: DamageEvent }
   | { type: 'out'; victim: Combatant; cause: 'gauge' | 'vital' | 'self'; credited: TeamId | null; time: number }
-  | { type: 'end'; result: MatchResult };
+  | { type: 'end'; result: MatchResult }
+  /** Training: a dummy that went out is replaced by a fresh one at its spot. */
+  | { type: 'respawn'; old: Combatant; fresh: Combatant; time: number };
 
 const THINK_EVERY_TICKS = Math.round(60 / AI_SKILLS.normal.thinkHz);
 const SPAWN_MIN_DIST = 25;
+const TRAINING_RESPAWN_SEC = 3;
+const TRAINING_REFILL_SEC = 5;
+
+interface DummyState {
+  def: DummyDef;
+  /** Mover: +1 or -1 along its right vector. */
+  dir: number;
+  /** When an out dummy comes back; null while it is in. */
+  respawnAt: number | null;
+}
 
 export class MatchSim {
   readonly combat: CombatSystem;
   readonly support: SupportSystem;
+  readonly wires: WireSystem;
   readonly score: ScoreBook;
   readonly stepper: FixedStepper;
   time = 0;
@@ -59,33 +77,49 @@ export class MatchSim {
   private readonly playerC: Combatant | null;
   private playerIntent: Intent | null = null;
   private tickCount = 0;
+  /** Training only: one entry per dummy, keyed by combatant index. */
+  private readonly dummies = new Map<number, DummyState>();
+  private nextRefill = TRAINING_REFILL_SEC;
 
   static async create(scene: Scene, deps: WorldDeps, setup: MatchSetup): Promise<MatchSim> {
-    const plan = planCity(createRng(setup.seed));
+    const training = setup.mode === 'training';
+    const plan = training ? null : planCity(createRng(setup.seed));
     let statics: CityStatics | null = null;
-    const world = await createWorld(scene, deps, (s) => (statics = buildCityStatics(s, plan)));
+    const world = await createWorld(scene, deps, (s) => (statics = plan ? buildCityStatics(s, plan) : buildTrainingStatics(s)));
     return new MatchSim(world, plan, statics!, setup);
+  }
+
+  get training(): boolean {
+    return this.setup.mode === 'training';
   }
 
   readonly combatants: Combatant[];
 
   private constructor(
     readonly world: World,
-    readonly plan: CityPlan,
+    /** null on the training ground. */
+    readonly plan: CityPlan | null,
     /** The meshes to draw (see buildCityStatics). */
     readonly statics: CityStatics,
     readonly setup: MatchSetup,
   ) {
     const rules = setup.rules;
     const members = setup.teams.flatMap((t) => t.members);
-    const spawns = pickSpawnPoints(world, createRng(setup.seed + 1), members.length, SPAWN_MIN_DIST);
+    const training = setup.mode === 'training';
+    // Training: the player first, then one member per dummy in TRAINING_DUMMIES order.
+    const layout = training
+      ? [TRAINING_PLAYER, ...TRAINING_DUMMIES]
+      : pickSpawnPoints(world, createRng(setup.seed + 1), members.length, SPAWN_MIN_DIST).map((feet) => ({
+          feet,
+          yaw: Math.atan2(-feet.x, -feet.z), // face the map centre
+        }));
     this.combatants = members.map((m, i) => {
-      const c = new Combatant(world, m, spawns[i], rules);
-      const yaw = Math.atan2(-spawns[i].x, -spawns[i].z); // face the map centre
-      c.intent.yaw = yaw;
-      c.yaw = yaw;
+      const c = new Combatant(world, m, layout[i].feet, rules);
+      c.intent.yaw = layout[i].yaw;
+      c.yaw = layout[i].yaw;
       return c;
     });
+    if (training) TRAINING_DUMMIES.forEach((def, i) => this.dummies.set(i + 1, { def, dir: 1, respawnAt: null }));
     this.playerC = this.combatants.find((c) => c.id === setup.playerMemberId) ?? null;
 
     this.score = new ScoreBook(setup.teams.map((t) => t.id), rules);
@@ -100,11 +134,13 @@ export class MatchSim {
       },
       blockers: () => this.support.blockers(this.combatants, this.time),
     });
-    this.gearInput = new GearInput(rules, this.combat, this.support);
+    this.wires = new WireSystem(world);
+    this.gearInput = new GearInput(rules, this.combat, this.support, this.wires);
     this.stepper = new FixedStepper(world, (dt) => this.tick(dt));
 
     const playerTeam = this.combatants.find((c) => c.id === setup.playerMemberId)?.team ?? null;
     this.combatants.forEach((c, i) => {
+      if (training) return;
       if (c === this.playerC && !setup.playerAi) return;
       this.brains.set(
         c.id,
@@ -116,6 +152,7 @@ export class MatchSim {
           skill: c.team === playerTeam ? AI_SKILLS.normal : AI_SKILLS[setup.difficulty],
           playerId: setup.playerMemberId,
           attackersOn: (id, except) => this.attackersOn(id, except),
+          shieldUp: (x) => this.support.shieldActive(x, this.time),
         }),
       );
     });
@@ -164,14 +201,21 @@ export class MatchSim {
       // Switch requests are one-shot: a frame that runs several ticks must not cycle several slots.
       this.playerIntent.switchRight = null;
       this.playerIntent.switchLeft = null;
+      this.playerIntent.grab = false;
     }
+    if (this.training) this.scriptTraining(now);
     // 3. Gear
     this.gearInput.process(all, now);
+    for (const c of all) {
+      if (c.intent.grab && !c.isOut) this.wires.grab(c);
+      c.intent.grab = false;
+    }
     // 4. Movement
     for (const c of all) c.step(dt);
     // 5. Attacks and support in flight
     this.combat.tick(dt, now, all);
-    this.support.tick(now, all);
+    this.support.tick(now, all, dt);
+    this.wires.tick(dt, now, all);
     // 6. Leak from lost limbs
     for (const c of all) if (!c.isOut) tickLeak(c.body, dt, this.setup.rules);
 
@@ -179,13 +223,20 @@ export class MatchSim {
     this.tickCount++;
 
     // 7. Outs
-    for (const c of all) {
-      if (!c.isOut || this.processedOuts.has(c.id)) continue;
+    all.forEach((c, i) => {
+      if (!c.isOut || this.processedOuts.has(c.id)) return;
       this.processedOuts.add(c.id);
       const cause = c.body.outCause ?? 'gauge';
-      const credited = this.score.recordOut(c.id, c.team, cause, this.time);
+      const credited = this.training ? null : this.score.recordOut(c.id, c.team, cause, this.time);
+      this.wires.removeOwnedBy(c.id);
       c.retire();
+      const dummy = this.dummies.get(i);
+      if (dummy) dummy.respawnAt = this.time + TRAINING_RESPAWN_SEC;
       this.emit({ type: 'out', victim: c, cause, credited, time: this.time });
+    });
+    if (this.training) {
+      this.respawnDummies();
+      return;
     }
     // 8. End
     const alive = {} as Record<TeamId, number>;
@@ -203,8 +254,48 @@ export class MatchSim {
   /** Frees the match's physics characters, navmesh and scene. The sim must not tick afterwards. */
   dispose(): void {
     for (const c of this.combatants) c.retire();
+    this.wires.dispose();
     this.listeners.clear();
     this.world.dispose();
+  }
+
+  /** Training: dummies hold shields or walk; the player's gauge is topped up every few seconds. */
+  private scriptTraining(now: number): void {
+    for (const [i, d] of this.dummies) {
+      const c = this.combatants[i];
+      if (c.isOut) continue;
+      c.intent.yaw = d.def.yaw;
+      c.intent.useLeft = d.def.kind === 'shield';
+      if (d.def.kind === 'mover') {
+        const half = (d.def.span ?? 0) / 2;
+        const f = c.feet;
+        // Offset along the dummy's right vector (the direction moveX walks).
+        const off = (f.x - d.def.feet.x) * Math.cos(d.def.yaw) - (f.z - d.def.feet.z) * Math.sin(d.def.yaw);
+        if (d.dir > 0 && off >= half) d.dir = -1;
+        else if (d.dir < 0 && off <= -half) d.dir = 1;
+        c.intent.moveX = d.dir * (d.def.speed ?? 0);
+      }
+    }
+    const p = this.playerC;
+    if (p && now + 1e-9 >= this.nextRefill) {
+      this.nextRefill += TRAINING_REFILL_SEC;
+      if (!p.isOut) p.body.gauge = p.body.maxGauge;
+    }
+  }
+
+  private respawnDummies(): void {
+    for (const [i, d] of this.dummies) {
+      if (d.respawnAt === null || this.time + 1e-9 < d.respawnAt) continue;
+      const old = this.combatants[i];
+      const fresh = new Combatant(this.world, old.member, d.def.feet, this.setup.rules);
+      fresh.intent.yaw = d.def.yaw;
+      fresh.yaw = d.def.yaw;
+      this.combatants[i] = fresh;
+      this.processedOuts.delete(old.id);
+      d.respawnAt = null;
+      d.dir = 1;
+      this.emit({ type: 'respawn', old, fresh, time: this.time });
+    }
   }
 
   /** AI teams follow their first living member; the player's team follows the player while the player is in. */

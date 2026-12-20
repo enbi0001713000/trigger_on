@@ -6,7 +6,8 @@ import { GEARS, type GearId } from '../../data/gears';
 import type { Combatant } from '../combatant';
 import type { ShotEvent } from '../combat';
 import type { World } from '../world';
-import { chooseGear, decide, type Mode } from './decide';
+import { chooseGear, chooseSplit, decide, type Mode } from './decide';
+import { launchPitch } from '../../core/ballistics';
 import { canSee, type AiSkill } from './perception';
 
 export interface BrainContext {
@@ -20,6 +21,8 @@ export interface BrainContext {
   playerId: string | null;
   /** Living AIs of other teams than the target's, engaging that target, other than `except`. */
   attackersOn: (targetId: string, except: Combatant) => number;
+  /** Whether a combatant holds a raised shield (picks one big pellet against it). */
+  shieldUp?: (c: Combatant) => boolean;
 }
 
 const DEG = Math.PI / 180;
@@ -35,6 +38,31 @@ const DASH_BEYOND = 30;
 const SHIELD_RECENT_SEC = 1.5;
 const SHIELD_GAUGE_RATIO = 0.6;
 const BLADE_SWING_DIST = 2.5;
+/** A cloaked enemy is spotted in twice the skill's spot time, and never quicker than this. */
+const CLOAK_SPOT_MIN = 0.3;
+/** Hunting AIs cloak at or above this gauge ratio. */
+const CLOAK_GAUGE_RATIO = 0.5;
+/** Heavy rifle: hold this long for a full charge, or this long for half. */
+const HEAVY_FULL_HOLD = 1.1;
+const HEAVY_HALF_HOLD = 0.6;
+const STEADY_SEC = 0.5;
+const STEADY_MOVE = 1;
+const LOOKING_AWAY = (60 * Math.PI) / 180;
+const BLAST_PROBES = [
+  [1, 0],
+  [-1, 0],
+  [0, 1],
+  [0, -1],
+] as const;
+/** Lob at an enemy seen this recently, this far away, for at most this long per sighting. */
+const LOB_MEMORY_SEC = 10;
+const LOB_MIN = 10;
+const LOB_MAX = 60;
+const LOB_SEC = 3;
+/** Beyond this the high arc flies more than the arc shot's 70 m of path; use the low one. */
+const LOB_HIGH_MAX = 36;
+/** A lancer stops this far from its target and thrusts. */
+const LANCE_STANDOFF = 3;
 const PATROL_RADIUS = 60;
 const RETREAT_DIST = 30;
 const STUCK_SEC = 1;
@@ -47,20 +75,36 @@ const RETALIATE_SEC = 3;
 /** Distance to keep from the target with each ranged gear [near, far]. */
 const SPACING: Record<GearId, [number, number]> = {
   blade: [0, 0],
+  lance: [0, 0],
+  throwDagger: [8, 20],
   straightShot: [15, 35],
   homingShot: [25, 50],
+  arcShot: [20, 50],
+  blastShot: [15, 40],
   sniperRifle: [60, Infinity],
+  fastSniper: [60, Infinity],
+  heavySniper: [60, Infinity],
   shield: [25, 50],
   jumpPad: [25, 50],
+  wire: [25, 50],
+  cloak: [25, 50],
 };
 /** Beyond this, a shot is mostly wasted gauge. */
 const FIRE_MAX: Record<GearId, number> = {
   blade: BLADE_SWING_DIST,
+  lance: 3.9,
+  throwDagger: 25,
   straightShot: 35,
   homingShot: 55,
+  arcShot: 70,
+  blastShot: 50,
   sniperRifle: Infinity,
+  fastSniper: Infinity,
+  heavySniper: Infinity,
   shield: 0,
   jumpPad: 0,
+  wire: 0,
+  cloak: 0,
 };
 
 const d2 = (a: Vec3, b: Vec3) => Math.hypot(a.x - b.x, a.z - b.z);
@@ -84,6 +128,17 @@ export class Brain {
   private strafeDir = 1;
   private strafeAt = 0;
   private fireToggle = false;
+  /** A press being held on purpose (dagger throw): released at `until`. */
+  private holding: { hand: Hand; until: number } | null = null;
+  /** Where the heavy rifle's target stood over the last STEADY_SEC seconds. */
+  private steadyTrail: { t: number; pos: Vec3 }[] = [];
+  private steadyFor: string | null = null;
+  /** When each enemy was last in sight. */
+  private readonly lastSeenAt = new Map<string, number>();
+  /** The current lob: at whom, since when, and for which sighting (its lastSeenAt). */
+  private lob: { id: string; since: number; seenAt: number } | null = null;
+  /** Sightings already lobbed at for the full time, by enemy id. */
+  private readonly lobbedFor = new Map<string, number>();
   private patrolPoint: Vec3 | null = null;
   private retreatPoint: Vec3 | null = null;
 
@@ -133,10 +188,13 @@ export class Brain {
         continue;
       }
       if (!this.sightSince.has(e.id)) this.sightSince.set(e.id, now);
-      if (now - this.sightSince.get(e.id)! < skill.spotSec) continue;
+      // A cloaked enemy takes twice as long to make out, and never under CLOAK_SPOT_MIN.
+      const spotSec = e.cloaked ? Math.max(CLOAK_SPOT_MIN, 2 * skill.spotSec) : skill.spotSec;
+      if (now - this.sightSince.get(e.id)! < spotSec) continue;
       nowVisible.add(e.id);
       seen.push({ id: e.id, dist: d3(me.feet, e.feet) });
       this.lastSeen.set(e.id, e.feet);
+      this.lastSeenAt.set(e.id, now);
       if (!this.visible.has(e.id)) this.firstSeen.set(e.id, now);
     }
     this.visible = nowVisible;
@@ -174,6 +232,7 @@ export class Brain {
       this.mode = 'watch';
       this.targetId = pid;
     }
+    this.considerLob(now, all);
     if (this.mode === 'retreat' && (prevMode !== 'retreat' || !this.retreatPoint)) this.retreatPoint = this.pickRetreat();
     if (this.mode !== 'retreat') this.retreatPoint = null;
 
@@ -226,6 +285,9 @@ export class Brain {
       case 'patrol':
         this.patrol(now);
         break;
+      case 'lob':
+        this.lobAt(now);
+        break;
       case 'watch': {
         const target = this.targetId ? this.ctx.all().find((c) => c.id === this.targetId) : undefined;
         if (target && !target.isOut) {
@@ -236,6 +298,7 @@ export class Brain {
         break;
       }
     }
+    if (this.mode === 'seekTarget' || this.mode === 'investigate') this.cloakUp(now);
   }
 
   private engage(now: number): void {
@@ -251,13 +314,14 @@ export class Brain {
     const armOk = { right: armUsable(me.body, 'right'), left: armUsable(me.body, 'left') };
     const affordable = (g: GearId | null) => (g !== null && GEARS[g].cost < me.body.gauge ? g : null);
     const paid = { right: slots.right.map(affordable), left: slots.left.map(affordable) };
-    let pick = chooseGear(paid, armOk, dist);
+    let pick = chooseGear(paid, armOk, dist, this.blastWorthy(target) ? 'blastShot' : null);
     if (!pick || !this.worthFiring(slots[pick.hand][pick.slot]!, dist)) pick = this.bladeSlot(armOk) ?? pick;
     if (pick && me.hands[pick.hand].active !== pick.slot) {
       if (pick.hand === 'right') it.switchRight = pick.slot;
       else it.switchLeft = pick.slot;
     }
     const gear: GearId | null = pick ? slots[pick.hand][pick.slot] : null;
+    it.split = chooseSplit(dist, this.ctx.shieldUp?.(target) ?? false);
 
     // Aim at where the chest was one reaction time ago, plus this think's error.
     const chest = this.delayedChest(target, now);
@@ -271,8 +335,10 @@ export class Brain {
       this.strafeDir = this.ctx.rng.next() < 0.5 ? -1 : 1;
     }
     const kind = gear ? GEARS[gear].kind : 'shooter';
-    if (kind === 'melee') {
-      this.moveTo(target.feet, 1.2, now, false);
+    // A dagger beyond slashing reach is thrown, so it keeps a thrower's distance.
+    const throwing = gear === 'throwDagger' && dist > GEARS.throwDagger.range;
+    if (kind === 'melee' && !throwing) {
+      this.moveTo(target.feet, gear === 'lance' ? LANCE_STANDOFF : 1.2, now, false);
     } else {
       const [near, far] = gear ? SPACING[gear] : [25, 50];
       if (dist > far) this.moveTo(target.feet, far - 5, now, false);
@@ -290,10 +356,30 @@ export class Brain {
       usableGear(me.hands, pick.hand, me.body, now) === gear &&
       this.worthFiring(gear, dist) &&
       (kind !== 'sniper' || seenFor >= SNIPER_SETTLE_SEC);
-    this.fireToggle = canFire ? !this.fireToggle : false;
+    let down = false;
+    if (canFire && pick && gear === 'heavySniper') {
+      // Charge fully at a target that stands still or looks away; otherwise let go at half a charge.
+      const steady = this.targetSteady(target, now);
+      if (!this.holding || this.holding.hand !== pick.hand) {
+        if (now >= me.hands[pick.hand].readyAt) this.holding = { hand: pick.hand, until: now + (steady ? HEAVY_FULL_HOLD : HEAVY_HALF_HOLD) };
+      }
+      down = this.holding !== null && now < this.holding.until;
+      if (this.holding && !down) this.holding = null;
+      this.fireToggle = false;
+    } else if (canFire && pick && throwing) {
+      // Hold just past the throw threshold, then let go (the release throws).
+      if (!this.holding || this.holding.hand !== pick.hand) this.holding = { hand: pick.hand, until: now + GEARS.throwDagger.holdSec + 0.1 };
+      down = now < this.holding.until;
+      if (!down) this.holding = null;
+      this.fireToggle = false;
+    } else {
+      this.holding = null;
+      this.fireToggle = canFire ? !this.fireToggle : false;
+      down = this.fireToggle;
+    }
     if (canFire && pick) {
-      if (pick.hand === 'right') it.useRight = this.fireToggle;
-      else it.useLeft = this.fireToggle;
+      if (pick.hand === 'right') it.useRight = down;
+      else it.useLeft = down;
     }
 
     // Raise a shield in the free hand when recently hurt and below 60%.
@@ -312,6 +398,123 @@ export class Brain {
     }
   }
 
+  /**
+   * With nobody in sight, lob arc shots at an enemy seen in the last LOB_MEMORY_SEC seconds, 10–60 m away, for up
+   * to LOB_SEC per sighting. Never at an enemy in sight: those are engaged.
+   */
+  private considerLob(now: number, all: Combatant[]): void {
+    if (this.mode !== 'patrol' && this.mode !== 'investigate' && this.mode !== 'seekTarget') {
+      this.lob = null;
+      return;
+    }
+    const me = this.self;
+    if (!this.arcSlot() || GEARS.arcShot.cost >= me.body.gauge) {
+      this.lob = null;
+      return;
+    }
+    let best: { id: string; seenAt: number } | null = null;
+    for (const [id, seenAt] of this.lastSeenAt) {
+      if (now - seenAt > LOB_MEMORY_SEC || this.lobbedFor.get(id) === seenAt) continue;
+      const e = all.find((c) => c.id === id);
+      const at = this.lastSeen.get(id);
+      if (!e || e.isOut || !at) continue;
+      const d = d3(me.feet, at);
+      if (d < LOB_MIN || d > LOB_MAX) continue;
+      if (!best || seenAt > best.seenAt) best = { id, seenAt };
+    }
+    if (!best) {
+      this.lob = null;
+      return;
+    }
+    if (!this.lob || this.lob.id !== best.id || this.lob.seenAt !== best.seenAt) this.lob = { ...best, since: now };
+    if (now - this.lob.since >= LOB_SEC) {
+      this.lobbedFor.set(best.id, best.seenAt);
+      this.lob = null;
+      return;
+    }
+    this.mode = 'lob';
+    this.targetId = best.id;
+  }
+
+  private arcSlot(): { hand: Hand; slot: number } | null {
+    for (const hand of ['right', 'left'] as const) {
+      const slot = this.self.hands[hand].slots.indexOf('arcShot');
+      if (slot >= 0 && armUsable(this.self.body, hand)) return { hand, slot };
+    }
+    return null;
+  }
+
+  /** Stands and lobs at the last-seen spot: the high arc when it can get there, else the low one. */
+  private lobAt(now: number): void {
+    const me = this.self;
+    const it = me.intent;
+    const pick = this.arcSlot();
+    const at = this.targetId ? this.lastSeen.get(this.targetId) : undefined;
+    if (!pick || !at) return;
+    if (me.hands[pick.hand].active !== pick.slot) {
+      if (pick.hand === 'right') it.switchRight = pick.slot;
+      else it.switchLeft = pick.slot;
+    }
+    const def = GEARS.arcShot;
+    const eye = me.eye;
+    const point = { x: at.x, y: at.y + 1.3, z: at.z };
+    const high = d2(eye, point) <= LOB_HIGH_MAX;
+    const pitch = launchPitch(eye, point, def.projectileSpeed, def.gravity, high) ?? launchPitch(eye, point, def.projectileSpeed, def.gravity, false);
+    if (pitch === null) return;
+    it.yaw = yawTo(eye, point) + this.aimErr.yaw;
+    it.pitch = pitch + this.aimErr.pitch;
+    it.split = 4;
+    const ready = usableGear(me.hands, pick.hand, me.body, now) === 'arcShot' && def.cost < me.body.gauge;
+    this.fireToggle = ready ? !this.fireToggle : false;
+    if (pick.hand === 'right') it.useRight = this.fireToggle;
+    else it.useLeft = this.fireToggle;
+  }
+
+  /**
+   * Hunting with at least half the gauge: switch to the cloak and press it once. Engaging switches away or fires,
+   * either of which ends it.
+   */
+  private cloakUp(now: number): void {
+    const me = this.self;
+    if (me.cloaked || me.body.gauge / me.body.maxGauge < CLOAK_GAUGE_RATIO) return;
+    for (const hand of ['right', 'left'] as const) {
+      const slot = me.hands[hand].slots.indexOf('cloak');
+      if (slot < 0 || !armUsable(me.body, hand)) continue;
+      if (me.hands[hand].active !== slot) {
+        if (hand === 'right') me.intent.switchRight = slot;
+        else me.intent.switchLeft = slot;
+      } else if (usableGear(me.hands, hand, me.body, now) === 'cloak') {
+        if (hand === 'right') me.intent.useRight = true;
+        else me.intent.useLeft = true;
+      }
+      return;
+    }
+  }
+
+  /** The target moved under 1 m in the last 0.5 s, or faces more than 60° away from this AI. */
+  private targetSteady(target: Combatant, now: number): boolean {
+    if (this.steadyFor !== target.id) {
+      this.steadyTrail = [];
+      this.steadyFor = target.id;
+    }
+    this.steadyTrail.push({ t: now, pos: target.feet });
+    while (this.steadyTrail.length > 1 && this.steadyTrail[1].t <= now - STEADY_SEC) this.steadyTrail.shift();
+    if (d3(this.steadyTrail[0].pos, target.feet) < STEADY_MOVE) return true;
+    let off = Math.abs(yawTo(target.feet, this.self.feet) - target.yaw) % (2 * Math.PI);
+    if (off > Math.PI) off = 2 * Math.PI - off;
+    return off > LOOKING_AWAY;
+  }
+
+  /** A blast suits a target behind a raised shield, or one with a wall within 2 m of its chest. */
+  private blastWorthy(target: Combatant): boolean {
+    if (this.ctx.shieldUp?.(target)) return true;
+    const c = target.chest;
+    for (const [dx, dz] of BLAST_PROBES) {
+      if (this.ctx.world.raycast(c, { x: c.x + dx * 2, y: c.y, z: c.z + dz * 2 }).hit) return true;
+    }
+    return false;
+  }
+
   /** Holds fire where shots mostly miss, to save gauge (it is both health and ammunition). */
   private worthFiring(gear: GearId, dist: number): boolean {
     return dist <= FIRE_MAX[gear];
@@ -319,7 +522,8 @@ export class Brain {
 
   private bladeSlot(armOk: { right: boolean; left: boolean }): { hand: Hand; slot: number } | null {
     for (const hand of ['right', 'left'] as const) {
-      const slot = this.self.hands[hand].slots.indexOf('blade');
+      const slots = this.self.hands[hand].slots;
+      const slot = slots.indexOf('blade') >= 0 ? slots.indexOf('blade') : slots.indexOf('lance');
       if (armOk[hand] && slot >= 0) return { hand, slot };
     }
     return null;

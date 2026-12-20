@@ -23,3 +23,14 @@ test('does not see outside the field of view or beyond range', async () => {
   f.faceEachOther();
   expect(canSee(f.world, f.A, f.B, AI_SKILLS.hard)).toBe(false);
 });
+
+test('a cloaked enemy is unseen at 20 m and seen at 10 m', async () => {
+  const far = await duel({ dist: 20 });
+  far.faceEachOther();
+  far.B.cloaked = true;
+  expect(canSee(far.world, far.A, far.B, AI_SKILLS.hard)).toBe(false);
+  const near = await duel({ dist: 10 });
+  near.faceEachOther();
+  near.B.cloaked = true;
+  expect(canSee(near.world, near.A, near.B, AI_SKILLS.hard)).toBe(true);
+});

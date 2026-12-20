@@ -18,11 +18,13 @@ import type { AiSkill } from '../../src/sim/ai/perception';
 import { AI_SKILLS, type Difficulty } from '../../src/data/difficulty';
 import { pickSpawnPoints } from '../../src/sim/spawn';
 import { MatchSim } from '../../src/sim/match';
-import { M1_TEAMS } from '../../src/data/teams';
+import type { Loadout } from '../../src/core/loadout';
+import { DEFAULT_BLUE, M1_TEAMS } from '../../src/data/teams';
+import { trainingTeams } from '../../src/data/training';
 import type { MatchRules } from '../../src/data/rules';
 import type { TeamId } from '../../src/core/types';
-import { GEARS } from '../../src/data/gears';
 import type { GearId } from '../../src/data/gears';
+import { WireSystem } from '../../src/sim/wires';
 
 export const v = (x: number, y: number, z: number) => new Vector3(x, y, z);
 
@@ -60,6 +62,48 @@ export async function makeFlatWorld(): Promise<World> {
     ground.position.y = -0.5;
     return { meshes: [ground], halfSize: 100 };
   });
+}
+
+/**
+ * One AI (blue-1, at the origin facing +z) against a passive enemy (red-1) on flat ground, optionally with a
+ * wall across x in -10..10 at z = wallAtZ (6 m tall, 0.5 m thick).
+ */
+export async function aiVsDummy(opts: {
+  loadout: Loadout;
+  enemyAt: Vec3;
+  wallAtZ?: number;
+  skill?: AiSkill;
+  enemyLoadout?: Loadout;
+}) {
+  const scene = newScene();
+  const deps = await loadNodeDeps();
+  const world = await createWorld(scene, deps, (s) => {
+    const ground = MeshBuilder.CreateBox('ground', { width: 200, depth: 200, height: 1 }, s);
+    ground.position.y = -0.5;
+    const meshes = [ground];
+    if (opts.wallAtZ !== undefined) {
+      const wall = MeshBuilder.CreateBox('wall', { width: 20, depth: 0.5, height: 6 }, s);
+      wall.position.set(0, 3, opts.wallAtZ);
+      meshes.push(wall);
+    }
+    return { meshes, halfSize: 100 };
+  });
+  const me = new Combatant(world, { ...TEST_MEMBER, loadout: opts.loadout }, { x: 0, y: 0, z: 0 }, DEFAULT_RULES);
+  const enemy = new Combatant(
+    world,
+    { ...TEST_MEMBER, id: 'red-1', name: '赤-1', team: 'red', loadout: opts.enemyLoadout ?? { right: [null, null, null, null], left: [null, null, null, null] } },
+    opts.enemyAt,
+    DEFAULT_RULES,
+  );
+  me.intent.yaw = 0;
+  enemy.intent.yaw = Math.PI;
+  const all = [me, enemy];
+  let loop: ReturnType<typeof aiLoop> | null = null;
+  const brain = brainFor(world, me, all, () => null, 5, opts.skill ?? AI_SKILLS.hard, undefined, (x) =>
+    loop ? loop.support.shieldActive(x, loop.now()) : false,
+  );
+  loop = aiLoop(world, all, [brain]);
+  return { world, me, enemy, brain, run: loop.run, combat: loop.combat, support: loop.support };
 }
 
 export const TEST_MEMBER: MemberDef = {
@@ -103,6 +147,8 @@ export interface Duel {
   /** A presses `hand` for exactly one tick. */
   press(hand: Hand): void;
   run(seconds: number): void;
+  /** Sim time of the next tick. */
+  now(): number;
   addAlly(opts: { at: Vec3 }): Combatant;
   runTrackMaxY(c: Combatant, seconds: number): number;
 }
@@ -163,27 +209,14 @@ export async function duel(opts: {
     blockers: () => support.blockers(all, now),
   });
 
-  const prevHeld = new Map<string, boolean>();
   const oneTick: Hand[] = [];
   const trackers: (() => void)[] = [];
+  const gearInput = new GearInput(rules, combat, support);
   const stepper = new FixedStepper(world, (dt) => {
     for (const c of all) c.step(dt);
     // Support input goes first for everyone, so a shield raised this tick already blocks this tick's shots.
-    const uses: { c: Combatant; hand: Hand; pressed: boolean; held: boolean; isSupport: boolean }[] = [];
-    for (const c of all) {
-      for (const hand of ['right', 'left'] as const) {
-        const held = hand === 'right' ? c.intent.useRight : c.intent.useLeft;
-        const key = `${c.id}:${hand}`;
-        const pressed = held && !prevHeld.get(key);
-        prevHeld.set(key, held);
-        const slot = c.hands[hand];
-        const gear = slot.slots[slot.active];
-        uses.push({ c, hand, pressed, held, isSupport: gear !== null && GEARS[gear].kind === 'support' });
-      }
-    }
-    for (const u of uses) if (u.isSupport) support.handleUse(u.c, u.hand, u.pressed, u.held, now);
-    for (const u of uses) if (!u.isSupport) combat.handleUse(u.c, u.hand, u.pressed, u.held, now, all);
-    support.tick(now, all);
+    gearInput.process(all, now);
+    support.tick(now, all, dt);
     combat.tick(dt, now, all);
     for (const hand of oneTick.splice(0)) {
       if (hand === 'right') A.intent.useRight = false;
@@ -228,6 +261,7 @@ export async function duel(opts: {
     run(seconds) {
       stepper.advanceSim(seconds);
     },
+    now: () => now,
     addAlly,
     runTrackMaxY(c, seconds) {
       let maxY = -Infinity;
@@ -262,11 +296,11 @@ function aiLoop(world: World, all: Combatant[], brains: Brain[]) {
     gear.process(all, now);
     all.forEach((c) => c.step(dt));
     combat.tick(dt, now, all);
-    support.tick(now, all);
+    support.tick(now, all, dt);
     now += dt;
     tickN++;
   });
-  return { run: (seconds: number) => void stepper.advanceSim(seconds), combat, support };
+  return { run: (seconds: number) => void stepper.advanceSim(seconds), combat, support, now: () => now };
 }
 
 function brainFor(
@@ -277,6 +311,7 @@ function brainFor(
   seed: number,
   skill: AiSkill = AI_SKILLS.hard,
   player: { id: string | null; attackersOn: (id: string, except: Combatant) => number } = { id: null, attackersOn: () => 0 },
+  shieldUp?: (c: Combatant) => boolean,
 ): Brain {
   return new Brain(c, {
     world,
@@ -286,6 +321,7 @@ function brainFor(
     skill,
     playerId: player.id,
     attackersOn: player.attackersOn,
+    shieldUp,
   });
 }
 
@@ -378,7 +414,7 @@ export async function cityTeam(seed: number, opts: { scatter?: number } = {}) {
 }
 
 /** An AI (blue) and a motionless enemy (red) `dist` apart along a street with a clear line of sight. */
-export async function cityDuelAI(seed: number, dist: number, skill: AiSkill = AI_SKILLS.hard) {
+export async function cityDuelAI(seed: number, dist: number, skill: AiSkill = AI_SKILLS.hard, loadout?: Loadout) {
   const world = await makeCityWorld(seed);
   const onMesh = (p: Vec3) => dist2D(world.closestWalkable(p), p) < 0.3;
   let pair: [Vec3, Vec3] | null = null;
@@ -395,7 +431,7 @@ export async function cityDuelAI(seed: number, dist: number, skill: AiSkill = AI
     if (pair) break;
   }
   if (!pair) throw new Error('cityDuelAI: no clear street segment');
-  const me = new Combatant(world, { ...TEST_MEMBER, id: 'blue-1', name: '青-1' }, pair[0], DEFAULT_RULES);
+  const me = new Combatant(world, { ...TEST_MEMBER, id: 'blue-1', name: '青-1', loadout: loadout ?? TEST_MEMBER.loadout }, pair[0], DEFAULT_RULES);
   const enemy = new Combatant(world, { ...TEST_MEMBER, id: 'red-1', name: '赤-1', team: 'red' }, pair[1], DEFAULT_RULES);
   me.intent.yaw = 0;
   enemy.intent.yaw = Math.PI;
@@ -417,6 +453,26 @@ export async function makeMatch(opts: { seed: number; player?: string; rules?: M
   });
 }
 
+/** The training ground with blue-1 as the player (DEFAULT_BLUE[0] unless a loadout is given). */
+export async function makeTraining(loadout?: Loadout, rules: MatchRules = DEFAULT_RULES): Promise<MatchSim> {
+  const deps = await loadNodeDeps();
+  return MatchSim.create(newScene(), deps, {
+    seed: 1,
+    teams: trainingTeams(loadout ?? DEFAULT_BLUE[0]),
+    playerMemberId: 'blue-1',
+    playerAi: false,
+    rules,
+    difficulty: 'easy',
+    mode: 'training',
+  });
+}
+
+/** Runs the match for `sec` seconds at 60 Hz. */
+export function stepFor(m: MatchSim, sec: number): void {
+  const n = Math.round(sec * 60);
+  for (let i = 0; i < n; i++) m.tick(1 / 60);
+}
+
 /** A lethal head hit from someone on `byTeam`. The out itself is processed on the next tick. */
 export function knockOut(m: MatchSim, victim: Combatant, byTeam: TeamId): void {
   const attacker = m.combatants.find((c) => c.team === byTeam)!;
@@ -425,4 +481,104 @@ export function knockOut(m: MatchSim, victim: Combatant, byTeam: TeamId): void {
 
 export function knockOutTeams(m: MatchSim, teams: TeamId[], byTeam: TeamId): void {
   for (const c of m.combatants) if (teams.includes(c.team)) knockOut(m, c, byTeam);
+}
+
+/** Tower faces 26 m apart (x = ±13), 8 m up: a wire between them runs along x at y = 8. */
+export const TOWER_FACES = { west: { x: -13, y: 8, z: 0 }, east: { x: 13, y: 8, z: 0 } };
+/** Pillar faces either side of a 10 m wall across x = 0 at z = 40. */
+export const WALLED_FACES = { west: { x: -11, y: 6, z: 40 }, east: { x: 11, y: 6, z: 40 } };
+
+/**
+ * A flat floor with two 10 m towers (4 m square, centres x = ±15, z = 0), and at z = 40 two pillars (x = ±12)
+ * with a wall between them. A (blue-1) holds a wire in its left hand; `more` adds combatants (red-1, red-2, ...).
+ * The loop runs like the match: gear, grabs, movement, attacks, support, wires, then outs.
+ */
+export async function wireWorld(opts: { at?: Vec3; more?: Vec3[]; extra?: { w: number; h: number; d: number; x: number; z: number }[] } = {}) {
+  const scene = newScene();
+  const deps = await loadNodeDeps();
+  const world = await createWorld(scene, deps, (s) => {
+    const box = (name: string, w: number, h: number, d: number, x: number, z: number) => {
+      const m = MeshBuilder.CreateBox(name, { width: w, height: h, depth: d }, s);
+      m.position.set(x, h / 2, z);
+      return m;
+    };
+    const ground = MeshBuilder.CreateBox('ground', { width: 200, depth: 200, height: 1 }, s);
+    ground.position.y = -0.5;
+    return {
+      meshes: [
+        ground,
+        box('towerW', 4, 10, 4, -15, 0),
+        box('towerE', 4, 10, 4, 15, 0),
+        box('pillarW', 2, 10, 2, -12, 40),
+        box('pillarE', 2, 10, 2, 12, 40),
+        box('wall', 1, 10, 4, 0, 40),
+        ...(opts.extra ?? []).map((b, i) => box(`extra${i}`, b.w, b.h, b.d, b.x, b.z)),
+      ],
+      halfSize: 100,
+    };
+  });
+  const rules = DEFAULT_RULES;
+  const member = (id: string, team: TeamId, left: (GearId | null)[] = []): MemberDef => ({
+    id,
+    name: id,
+    team,
+    maxGauge: 100,
+    loadout: { right: [null, null, null, null], left: [...left, null, null, null, null].slice(0, 4) },
+  });
+  const A = new Combatant(world, member('blue-1', 'blue', ['wire']), opts.at ?? { x: 0, y: 0, z: -10 }, rules);
+  const others = (opts.more ?? []).map((at, i) => new Combatant(world, member(`red-${i + 1}`, 'red'), at, rules));
+  const all: Combatant[] = [A, ...others];
+  let now = 0;
+  const support = new SupportSystem(rules);
+  const combat = new CombatSystem(world, rules, createRng(1), {
+    onDamage: () => {},
+    onShot: () => {},
+    blockers: () => support.blockers(all, now),
+  });
+  const wires = new WireSystem(world);
+  const gearInput = new GearInput(rules, combat, support, wires);
+  const oneTick: Hand[] = [];
+  const processed = new Set<string>();
+  const stepper = new FixedStepper(world, (dt) => {
+    gearInput.process(all, now);
+    for (const c of all) {
+      if (c.intent.grab && !c.isOut) wires.grab(c);
+      c.intent.grab = false;
+    }
+    for (const c of all) c.step(dt);
+    combat.tick(dt, now, all);
+    support.tick(now, all, dt);
+    wires.tick(dt, now, all);
+    for (const hand of oneTick.splice(0)) {
+      if (hand === 'right') A.intent.useRight = false;
+      else A.intent.useLeft = false;
+    }
+    now += dt;
+    for (const c of all) {
+      if (!c.isOut || processed.has(c.id)) continue;
+      processed.add(c.id);
+      wires.removeOwnedBy(c.id);
+      c.retire();
+    }
+  });
+  return {
+    world,
+    A,
+    others,
+    all,
+    wires,
+    now: () => now,
+    run: (seconds: number) => void stepper.advanceSim(seconds),
+    /** Points A's intent at a world point from its eye. */
+    aimAt(p: Vec3) {
+      const e = A.eye;
+      A.intent.yaw = Math.atan2(p.x - e.x, p.z - e.z);
+      A.intent.pitch = Math.atan2(p.y - e.y, Math.hypot(p.x - e.x, p.z - e.z));
+    },
+    press(hand: Hand) {
+      if (hand === 'right') A.intent.useRight = true;
+      else A.intent.useLeft = true;
+      oneTick.push(hand);
+    },
+  };
 }
