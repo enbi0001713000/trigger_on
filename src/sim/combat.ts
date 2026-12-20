@@ -236,9 +236,10 @@ export class CombatSystem {
     return GEARS.throwDagger.stock - back.filter((t) => t > now).length;
   }
 
-  /** True while a held dagger press would throw on release: held long enough, a dagger in hand, off cooldown. */
+  /** True while a held dagger press would throw on release: held long enough, a dagger in hand, off cooldown, paid for. */
   throwArmed(c: Combatant, hand: Hand, now: number): boolean {
     if (c.isOut || usableGear(c.hands, hand, c.body, now) !== 'throwDagger') return false;
+    if (c.body.gauge <= GEARS.throwDagger.throwCost) return false;
     if (!(hand === 'right' ? c.intent.useRight : c.intent.useLeft)) return false;
     const at = this.pressAt.get(`${c.id}:${hand}`);
     if (at === undefined || now - at + 1e-9 < GEARS.throwDagger.holdSec) return false;

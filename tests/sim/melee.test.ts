@@ -164,3 +164,15 @@ test('throwArmed is false with no dagger left, before 0.3 s, and after a switch 
   s.run(0.4);
   expect(s.combat.throwArmed(s.A, 'right', s.now())).toBe(false);
 }, T);
+
+test('throwArmed is false when the core cannot pay for the throw, and release then throws nothing', async () => {
+  const t = await duel({ dist: 30, A: ['throwDagger'] });
+  t.A.intent.yaw = Math.PI;
+  t.A.body.gauge = 3; // the throw costs 3 and needs more than that
+  t.A.intent.useRight = true;
+  t.run(0.4);
+  expect(t.combat.throwArmed(t.A, 'right', t.now())).toBe(false);
+  t.A.intent.useRight = false;
+  t.run(0.05);
+  expect(t.combat.projectiles).toHaveLength(0);
+}, T);
