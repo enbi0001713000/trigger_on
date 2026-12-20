@@ -7,9 +7,10 @@ import { CreateCylinder } from '@babylonjs/core/Meshes/Builders/cylinderBuilder.
 import { CreateBox } from '@babylonjs/core/Meshes/Builders/boxBuilder.js';
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial.js';
 import { Color3 } from '@babylonjs/core/Maths/math.color.js';
+import { Vector3 } from '@babylonjs/core/Maths/math.vector.js';
 import type { Material } from '@babylonjs/core/Materials/material.js';
 import { usableGear } from '../core/loadout';
-import type { Hand, LimbId, PartId, TeamId } from '../core/types';
+import type { Hand, LimbId, PartId, TeamId, Vec3 } from '../core/types';
 import { GEARS, type GearId } from '../data/gears';
 import type { Combatant } from '../sim/combatant';
 import { TEAM_COLORS } from './palette';
@@ -29,8 +30,19 @@ const STRIDE = 2.6;
 /** Seconds a blade swing takes to sweep across. */
 export const SWING_SEC = 0.25;
 const BLADE_LEN = 0.9;
-/** Length of the light drawn for each hand-held melee gear. */
-const MELEE_LEN: Partial<Record<GearId, number>> = { blade: BLADE_LEN, lance: 1.8, throwDagger: 0.45 };
+/** Length of the light drawn for each hand-held blade gear (the lance has its own spear). */
+const MELEE_LEN: Partial<Record<GearId, number>> = { blade: BLADE_LEN, throwDagger: 0.45 };
+/** The lance: a thin shaft of light gripped SPEAR_GRIP from its butt, and a four-sided head (1.8 m in all). */
+const SPEAR_SHAFT = 1.5;
+const SPEAR_HEAD = 0.3;
+const SPEAR_GRIP = 0.4;
+/**
+ * A drawn lance is held level and pointing forward at the waist; a thrust raises the arm toward LANCE_THRUST_PITCH
+ * and slides the spear LANCE_PUSH forward and back over SWING_SEC. The wrist keeps the spear level throughout.
+ */
+const LANCE_HOLD_PITCH = -0.5;
+const LANCE_THRUST_PITCH = -1.1;
+const LANCE_PUSH = 0.5;
 /** Pale blue-white; the glow layer haloes it in the same colour. */
 const BLADE_CORE = '#d6f0ff';
 /**
@@ -90,10 +102,13 @@ export class AvatarView {
   readonly parts: Record<PartId, Mesh>;
   /** A blade of light per hand, shown while that hand's usable gear is the blade. */
   readonly blades: Record<Hand, Mesh>;
+  /** A spear of light per hand (shaft and head), shown while that hand's usable gear is the lance. */
+  readonly spears: Record<Hand, TransformNode>;
   readonly pivots: Record<LimbId, TransformNode>;
   pillar: Mesh | null = null;
 
   private readonly wrists: Record<Hand, TransformNode>;
+  private readonly spearParts: Record<Hand, { shaft: Mesh; head: Mesh }>;
   private readonly meshes: Mesh[];
   /** The camera's fade (setOpacity). */
   private opacity = 1;
@@ -173,7 +188,28 @@ export class AvatarView {
     const [wristL, bladeL] = blade('left');
     this.wrists = { right: wristR, left: wristL };
     this.blades = { right: bladeR, left: bladeL };
-    this.meshes = [...Object.values(this.parts), visor, bladeR, bladeL];
+
+    // The lance's spear also continues the arm from the wrist (local −y), its butt SPEAR_GRIP behind the hand.
+    const spear = (hand: Hand): [TransformNode, { shaft: Mesh; head: Mesh }] => {
+      const node = new TransformNode(`${c.id}-${hand}-spear`, scene);
+      node.parent = this.wrists[hand];
+      const shaft = CreateCylinder(`${c.id}-${hand}-shaft`, { height: SPEAR_SHAFT, diameter: 0.05, tessellation: 6 }, scene);
+      shaft.position.y = SPEAR_GRIP - SPEAR_SHAFT / 2;
+      const head = CreateCylinder(`${c.id}-${hand}-spearhead`, { height: SPEAR_HEAD, diameterTop: 0.14, diameterBottom: 0, tessellation: 4 }, scene);
+      head.position.y = SPEAR_GRIP - SPEAR_SHAFT - SPEAR_HEAD / 2;
+      for (const m of [shaft, head]) {
+        m.material = bladeMat(scene);
+        m.isPickable = false;
+        m.parent = node;
+      }
+      node.setEnabled(false);
+      return [node, { shaft, head }];
+    };
+    const [spearR, partsR] = spear('right');
+    const [spearL, partsL] = spear('left');
+    this.spears = { right: spearR, left: spearL };
+    this.spearParts = { right: partsR, left: partsL };
+    this.meshes = [...Object.values(this.parts), visor, bladeR, bladeL, partsR.shaft, partsR.head, partsL.shaft, partsL.head];
     for (const m of Object.values(this.parts)) outline(m, 0.02);
     this.update();
   }
@@ -201,9 +237,22 @@ export class AvatarView {
     this.poseBlades();
   }
 
-  /** Length of the light in `hand` (blade 0.9 m, lance 1.8 m, dagger 0.45 m). */
+  /** Length of the light in `hand` (blade 0.9 m, dagger 0.45 m). */
   bladeLength(hand: Hand): number {
     return BLADE_LEN * this.blades[hand].scaling.y;
+  }
+
+  /** World positions of the spear's tip and butt in `hand`, as last posed (for tests). */
+  spearEnds(hand: Hand): { tip: Vec3; butt: Vec3 } {
+    const { shaft, head } = this.spearParts[hand];
+    const at = (m: Mesh, y: number): Vec3 => {
+      const chain: TransformNode[] = [];
+      for (let n: TransformNode | null = m; n; n = n.parent as TransformNode | null) chain.unshift(n);
+      for (const n of chain) n.computeWorldMatrix(true);
+      const p = Vector3.TransformCoordinates(new Vector3(0, y, 0), m.getWorldMatrix());
+      return { x: p.x, y: p.y, z: p.z };
+    };
+    return { tip: at(head, -SPEAR_HEAD / 2), butt: at(shaft, SPEAR_SHAFT / 2) };
   }
 
   /**
@@ -217,6 +266,8 @@ export class AvatarView {
       const gear = usableGear(c.hands, hand, c.body, now);
       const length = gear ? MELEE_LEN[gear] : undefined;
       const drawn = length !== undefined;
+      const isLance = gear === 'lance';
+      this.spears[hand].setEnabled(isLance);
       const pivot = this.pivots[ARM_OF[hand]];
       const wrist = this.wrists[hand];
       const blade = this.blades[hand];
@@ -231,6 +282,10 @@ export class AvatarView {
       pivot.rotation.z = 0;
       wrist.rotation.x = 0;
       wrist.rotation.z = 0;
+      if (isLance) {
+        this.poseLance(hand, now);
+        continue;
+      }
       if (!drawn) continue;
       const side = hand === 'right' ? 1 : -1;
       const readyAt = c.hands[hand].readyAt;
@@ -256,6 +311,17 @@ export class AvatarView {
         wrist.rotation.z = side * HOLD_WRIST_SPREAD;
       }
     }
+  }
+
+  /** The spear level and forward at the waist; a thrust extends the arm and pushes the spear out and back. */
+  private poseLance(hand: Hand, now: number): void {
+    const pivot = this.pivots[ARM_OF[hand]];
+    const readyAt = this.c.hands[hand].readyAt;
+    const k = (now - (readyAt - GEARS.lance.cooldown)) / SWING_SEC;
+    const push = readyAt > 0 && k >= 0 && k <= 1 ? Math.sin(Math.PI * k) : 0;
+    pivot.rotation.x = LANCE_HOLD_PITCH + (LANCE_THRUST_PITCH - LANCE_HOLD_PITCH) * push;
+    this.wrists[hand].rotation.x = -Math.PI / 2 - pivot.rotation.x;
+    this.spears[hand].position.y = -LANCE_PUSH * push;
   }
 
   /** 1 = solid with outlines; below 1 the figure turns see-through (a camera close behind); 0 hides it. */
@@ -294,6 +360,7 @@ export class AvatarView {
       this.outAt = now;
       for (const m of Object.values(this.parts)) m.setEnabled(false);
       for (const b of Object.values(this.blades)) b.setEnabled(false);
+      for (const s of Object.values(this.spears)) s.setEnabled(false);
       this.pillar = this.makePillar(this.c.team);
     }
     const age = now - this.outAt;
