@@ -2,6 +2,7 @@ import { absorbWithShield, applyHit, spendGauge, type Hit, type HitOutcome } fro
 import { raycastBody, segmentDisc } from '../core/hitGeometry';
 import { usableGear } from '../core/loadout';
 import { launchPitch } from '../core/ballistics';
+import { arcPitch } from './aim';
 import type { Rng } from '../core/rng';
 import { forward, type Hand, type PartId, type Vec3 } from '../core/types';
 import { blastRadiusFor, pelletDamage, splitPattern } from '../core/split';
@@ -245,7 +246,8 @@ export class CombatSystem {
 
   /**
    * Which way an attack of `gear` leaves `from`. Without a viewOffset (AI): along `c`'s yaw and pitch. With one
-   * (the player): toward the crosshair point, and for a falling projectile the low arc that lands on it.
+   * (the player): toward the crosshair point. The arc shot picks its arc to land there (arcPitch); the thrown
+   * dagger takes the low arc.
    */
   launchAim(c: Combatant, gear: GearId, from: Vec3, all: Combatant[]): { yaw: number; pitch: number } {
     if (!c.intent.viewOffset) return { yaw: c.yaw, pitch: c.pitch };
@@ -254,6 +256,10 @@ export class CombatSystem {
     if (len(d) < 1e-3) return { yaw: c.yaw, pitch: c.pitch };
     const aim = yawPitchOf(d);
     const def = GEARS[gear];
+    if (gear === 'arcShot') {
+      aim.pitch = arcPitch(this.world, from, to, def.projectileSpeed, def.gravity, def.range);
+      return aim;
+    }
     const speed = gear === 'throwDagger' ? def.throwSpeed : def.projectileSpeed;
     if (def.gravity > 0 && speed > 0) {
       const p = launchPitch(from, to, speed, def.gravity, false);

@@ -1,6 +1,8 @@
-import { expect, test } from 'vitest';
+import { describe, expect, test } from 'vitest';
 import { duel } from './helpers';
 import { forward } from '../../src/core/types';
+import { launchPitch } from '../../src/core/ballistics';
+import { arcPitch } from '../../src/sim/aim';
 
 const T = 120000;
 /** Took damage or was sent home (a lethal gear on the chest core is an out with the core untouched). */
@@ -95,3 +97,35 @@ test('an enemy hugging the player still gets a finite swing', async () => {
   if (fl) expect(Number.isFinite(fl.to.x + fl.to.y + fl.to.z)).toBe(true);
   expect(hurt(t.B)).toBe(true);
 }, T);
+
+describe('the arc shot picks its arc', () => {
+  const ARC = { speed: 35, gravity: 20, range: 70 };
+
+  test('arcPitch takes the low arc over open ground', async () => {
+    const t = await duel({ dist: 30, A: ['arcShot'] });
+    const to = { x: 0, y: 0, z: 20 };
+    const got = arcPitch(t.world, t.A.eye, to, ARC.speed, ARC.gravity, ARC.range);
+    expect(got).toBeCloseTo(launchPitch(t.A.eye, to, ARC.speed, ARC.gravity, false)!, 9);
+  }, T);
+
+  test('arcPitch takes the high arc when a wall is in the way', async () => {
+    const t = await duel({ dist: 40, A: ['arcShot'], wallAtZ: 20 });
+    const to = { x: 0, y: 0, z: 26 };
+    const got = arcPitch(t.world, t.A.eye, to, ARC.speed, ARC.gravity, ARC.range);
+    expect(got).toBeCloseTo(launchPitch(t.A.eye, to, ARC.speed, ARC.gravity, true)!, 9);
+  }, T);
+
+  test('arcPitch goes out at 45° when the point is out of reach', async () => {
+    const t = await duel({ dist: 30, A: ['arcShot'] });
+    expect(arcPitch(t.world, t.A.eye, { x: 0, y: 0, z: 200 }, ARC.speed, ARC.gravity, ARC.range)).toBeCloseTo(Math.PI / 4, 9);
+  }, T);
+
+  test('an arc shot hits the chest the crosshair is on, 20 m away, with the view kept level', async () => {
+    const t = await duel({ dist: 20, A: ['arcShot'] });
+    t.crosshairAt(t.B.chest);
+    expect(Math.abs(t.A.intent.pitch)).toBeLessThan(0.1);
+    t.press('right');
+    t.run(2);
+    expect(hurt(t.B)).toBe(true);
+  }, T);
+});
