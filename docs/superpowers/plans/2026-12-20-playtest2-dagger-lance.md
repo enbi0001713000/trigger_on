@@ -24,15 +24,15 @@
 
 ## Review Focus
 
-1. **A dagger press while switching gear, or with no dagger left.** 「投げ」 and the wind-up must not show when release would not throw. → Q1 test 'throwArmed is false with no dagger left, before 0.3 s, and after a switch away'.
-2. **An AI throwing.** Its figure winds up and throws the same way, because the view reads the intent and sim state, not player input. → Q4 tests use a bare Combatant (no input).
-3. **A lance on a lost arm, while switching, and on out.** The spear hides, as the blade does. → Q5 test 'the spear hides while switching, with the arm lost, and on out'.
-4. **Fading and the cloak.** The spear and a thrown-dagger hide follow the figure's opacity like the blade. → Q5 test 'the spear fades with the figure'.
-5. **A slash right after a throw.** It plays the sideways slash, not the throw. → Q4 test 'a slash after a throw sweeps sideways'.
+1. **A dagger press while switching gear, or with no dagger left.** 「投げ」 and the wind-up must not show when release would not throw. → Task 1 test 'throwArmed is false with no dagger left, before 0.3 s, and after a switch away'.
+2. **An AI throwing.** Its figure winds up and throws the same way, because the view reads the intent and sim state, not player input. → Task 4 tests use a bare Combatant (no input).
+3. **A lance on a lost arm, while switching, and on out.** The spear hides, as the blade does. → Task 5 test 'the spear hides while switching, with the arm lost, and on out'.
+4. **Fading and the cloak.** The spear and a thrown-dagger hide follow the figure's opacity like the blade. → Task 5 test 'the spear fades with the figure'.
+5. **A slash right after a throw.** It plays the sideways slash, not the throw. → Task 4 test 'a slash after a throw sweeps sideways'.
 
 ---
 
-### Task Q1: Sim facts for the view
+### Task 1: Sim facts for the view
 
 **Files:**
 - Modify: `src/sim/combatant.ts`, `src/sim/combat.ts`
@@ -56,14 +56,14 @@
   - Holding with the dagger switched away: false.
 - [ ] Run them and see them fail. Implement. Run them and see them pass. Run `npm test`. Commit.
 
-### Task Q2: 「投げ」 on the hand label
+### Task 2: 「投げ」 on the hand label
 
 **Files:** `src/view/text.ts`, `src/view/hud.ts`. Test: `tests/view/text.test.ts`.
 
 - [ ] Test: `handText('right', 'throwDagger', undefined, 2, undefined, true)` → `'右手: スローダガー 残り2 投げ'`. With `false` or the argument left out, there is no 「投げ」. Another gear never shows it.
 - [ ] RED, then implement `handText(..., throwing?: boolean)`. The HUD passes `sim.combat.throwArmed(c, hand, now)`. GREEN, then commit.
 
-### Task Q3: A flying dagger is a blade, not a ball
+### Task 3: A flying dagger is a blade, not a ball
 
 **Files:** `src/view/effectsView.ts`. Test: `tests/view/effectsView.test.ts`.
 
@@ -74,12 +74,12 @@
   - A `straightShot` gives `kind: 'ball'`.
 - [ ] RED. Implement: a box 0.08 × 0.45 × 0.02 in the blade glow, rotated each frame so that local y lies along the velocity. Dagger shots keep a short streak. GREEN, then commit.
 
-### Task Q4: The figure winds up and throws
+### Task 4: The figure winds up and throws
 
 **Files:** `src/view/avatarView.ts`, `src/view/boot.ts`. Test: `tests/view/avatarView.test.ts`.
 
 **Interfaces:**
-- Consumes `Combatant.thrownAt` from Q1.
+- Consumes `Combatant.thrownAt` from Task 1.
 - `AvatarView` gets an optional 4th constructor argument `armed?: (hand: Hand) => boolean`. Boot passes `(h) => sim.combat.throwArmed(c, h, sim.time)` at both places that create avatars.
 - Constants: `THROW_SEC = 0.25`, `DAGGER_HIDE_SEC = 0.3`, `WINDUP_PITCH ≈ -2.7` (arm up and back), `THROW_END_PITCH ≈ -1.0`.
 
@@ -99,7 +99,7 @@
 
   The blade is hidden while `now − thrownAt < DAGGER_HIDE_SEC`. GREEN, run `npm test`, then commit.
 
-### Task Q5: The lance is a spear and thrusts
+### Task 5: The lance is a spear and thrusts
 
 **Files:** `src/view/avatarView.ts`. Test: `tests/view/avatarView.test.ts`.
 
@@ -123,7 +123,7 @@
 - [ ] Update the old test 'a drawn lance is longer than a blade, and a dagger shorter': the lance part now checks the spear's length (shaft plus head ≈ 1.8 m). Ledger this as a ruling.
 - [ ] RED. Implement. GREEN, run `npm test`, then commit.
 
-### Task Q6: Wrap-up
+### Task 6: Wrap-up
 
 - [ ] Screenshots at scale 1 in the training ground: an armed dagger (wind-up), a dagger in flight, a lance held, and a lance mid-thrust. Read each and fix what looks wrong.
 - [ ] Checklist: in the 「ギアごと」 part of `docs/superpowers/plans/2026-12-18-m1-playtest-checklist.md`, add the wind-up, 「投げ」, the flying blade, and the spear look and thrust. Commit.
