@@ -7,7 +7,7 @@ import { CreateCylinder } from '@babylonjs/core/Meshes/Builders/cylinderBuilder.
 import { CreateBox } from '@babylonjs/core/Meshes/Builders/boxBuilder.js';
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial.js';
 import { Color3 } from '@babylonjs/core/Maths/math.color.js';
-import { Vector3 } from '@babylonjs/core/Maths/math.vector.js';
+import { Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector.js';
 import type { Material } from '@babylonjs/core/Materials/material.js';
 import { usableGear } from '../core/loadout';
 import type { Hand, LimbId, PartId, TeamId, Vec3 } from '../core/types';
@@ -37,15 +37,17 @@ const SPEAR_SHAFT = 1.5;
 const SPEAR_HEAD = 0.3;
 const SPEAR_GRIP = 0.4;
 /**
- * A drawn lance is held forward at the waist, its tip raised LANCE_TILT and turned LANCE_INWARD toward the middle, so
- * it shows from the camera behind the shoulder instead of hiding end-on behind the arm. A thrust raises the arm
- * toward LANCE_THRUST_PITCH, levels the spear and slides it LANCE_PUSH forward and back over SWING_SEC.
+ * A drawn lance is held at the waist with the arm out to the side (LANCE_SPREAD), pointing straight forward with its
+ * tip raised LANCE_TILT: beside the arm, it shows from the camera behind the shoulder instead of hiding behind the
+ * arm and body. A thrust raises the arm toward LANCE_THRUST_PITCH, levels the spear and slides it LANCE_PUSH forward
+ * and back over SWING_SEC.
  */
 const LANCE_HOLD_PITCH = -0.5;
 const LANCE_THRUST_PITCH = -1.1;
+const LANCE_SPREAD = 0.45;
 const LANCE_PUSH = 0.5;
-const LANCE_TILT = 0.35;
-const LANCE_INWARD = 0.15;
+const LANCE_TILT = 0.3;
+const SPEAR_AXIS = new Vector3(0, -1, 0);
 /** Pale blue-white; the glow layer haloes it in the same colour. */
 const BLADE_CORE = '#d6f0ff';
 /**
@@ -285,6 +287,7 @@ export class AvatarView {
       pivot.rotation.z = 0;
       wrist.rotation.x = 0;
       wrist.rotation.z = 0;
+      wrist.rotationQuaternion = null;
       if (isLance) {
         this.poseLance(hand, now);
         continue;
@@ -316,18 +319,20 @@ export class AvatarView {
     }
   }
 
-  /** The spear forward at the waist, tip raised; a thrust extends the arm, levels the spear and pushes it out and back. */
+  /** The spear out beside the body, forward, tip raised; a thrust extends the arm, levels it and pushes it out and back. */
   private poseLance(hand: Hand, now: number): void {
     const pivot = this.pivots[ARM_OF[hand]];
-    const wrist = this.wrists[hand];
     const readyAt = this.c.hands[hand].readyAt;
     const k = (now - (readyAt - GEARS.lance.cooldown)) / SWING_SEC;
     const push = readyAt > 0 && k >= 0 && k <= 1 ? Math.sin(Math.PI * k) : 0;
     pivot.rotation.x = LANCE_HOLD_PITCH + (LANCE_THRUST_PITCH - LANCE_HOLD_PITCH) * push;
-    // The wrist turns the spear toward the middle (z, applied first), then pitches it: arm and wrist together aim it
-    // forward, raised by LANCE_TILT at rest and level at full reach.
-    wrist.rotation.z = (hand === 'right' ? -1 : 1) * LANCE_INWARD;
-    wrist.rotation.x = -(Math.PI / 2 + LANCE_TILT * (1 - push)) - pivot.rotation.x;
+    pivot.rotation.z = (hand === 'right' ? 1 : -1) * LANCE_SPREAD;
+    // The wrist undoes the arm's turn so the spear points where we want it in the figure's own frame.
+    const tilt = LANCE_TILT * (1 - push);
+    const aim = new Quaternion();
+    Quaternion.FromUnitVectorsToRef(SPEAR_AXIS, new Vector3(0, Math.sin(tilt), Math.cos(tilt)), aim);
+    const arm = Quaternion.RotationYawPitchRoll(pivot.rotation.y, pivot.rotation.x, pivot.rotation.z);
+    this.wrists[hand].rotationQuaternion = Quaternion.Inverse(arm).multiply(aim);
     this.spears[hand].position.y = -LANCE_PUSH * push;
   }
 

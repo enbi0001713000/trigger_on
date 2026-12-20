@@ -203,21 +203,20 @@ describe('dagger throw', () => {
 describe('lance', () => {
   const lance = (): Loadout => ({ right: ['lance', null, null, null], left: [null, null, null, null] });
 
-  test('a drawn lance is a spear held forward, tip a little raised and toward the middle, not the blade box', async () => {
+  test('a drawn lance is a spear held out beside the body, pointing forward with its tip raised, not the blade box', async () => {
     const { view } = await setup(lance());
     view.update();
     expect(view.blades.right.isEnabled()).toBe(false);
     expect(view.spears.right.isEnabled()).toBe(true);
     expect(view.spears.left.isEnabled()).toBe(false);
     const { tip, butt } = view.spearEnds('right');
-    // The figure stands at (3, 0, 4) facing +z; the shoulder is at z = 4. Seen from the camera behind the right
-    // shoulder, a spear lying straight ahead would hide end-on behind the arm.
+    // The figure stands at (3, 0, 4) facing +z; the right shoulder is at x = 3.3, z = 4. Seen from the camera behind
+    // the right shoulder, a spear in line with the arm, or in front of the body, hides behind them.
     expect(tip.z - 4).toBeGreaterThan(1.2);
-    expect(tip.z - butt.z).toBeGreaterThan(3 * Math.abs(tip.x - butt.x)); // mostly forward
+    expect(tip.z - butt.z).toBeGreaterThan(5 * Math.abs(tip.x - butt.x)); // straight forward
     expect(tip.y - butt.y).toBeGreaterThan(0.2); // tip raised
     expect(tip.y - butt.y).toBeLessThan(0.9);
-    expect(tip.x).toBeLessThan(butt.x); // angled toward the middle
-    expect(tip.x).toBeGreaterThan(3 - 0.1);
+    expect(Math.min(tip.x, butt.x)).toBeGreaterThan(3.3 + 0.15); // out beside the arm
   });
 
   test('a thrust pushes the spear straight forward and back, never sideways', async () => {
