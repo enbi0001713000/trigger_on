@@ -32,6 +32,11 @@ export interface Intent {
   split: SplitCount;
   /** Grab (or let go of) a wire overhead: one tick per key press. */
   grab: boolean;
+  /**
+   * The player's only: where the view line (the crosshair's) starts, relative to the eye. With it, attacks aim at
+   * what the crosshair is on; without it (AI), they fly along yaw and pitch from the eye.
+   */
+  viewOffset?: Vec3;
 }
 
 export function emptyIntent(): Intent {

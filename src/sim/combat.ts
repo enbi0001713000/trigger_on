@@ -1,6 +1,7 @@
 import { absorbWithShield, applyHit, spendGauge, type Hit, type HitOutcome } from '../core/body';
 import { raycastBody, segmentDisc } from '../core/hitGeometry';
 import { usableGear } from '../core/loadout';
+import { launchPitch } from '../core/ballistics';
 import type { Rng } from '../core/rng';
 import { forward, type Hand, type PartId, type Vec3 } from '../core/types';
 import { blastRadiusFor, pelletDamage, splitPattern } from '../core/split';
@@ -83,6 +84,8 @@ const BLAST_LIFE = 0.4;
 /** A blast's centre sits this far back along the pellet's flight from what it struck, so a wall face hurts what is in front of it. */
 const BLAST_PULLBACK = 0.15;
 const DEG = Math.PI / 180;
+/** How far the crosshair's line reaches, in metres: the longest gear range. */
+export const AIM_REACH = 400;
 
 const add = (p: Vec3, q: Vec3): Vec3 => ({ x: p.x + q.x, y: p.y + q.y, z: p.z + q.z });
 const sub = (p: Vec3, q: Vec3): Vec3 => ({ x: p.x - q.x, y: p.y - q.y, z: p.z - q.z });
@@ -152,11 +155,11 @@ export class CombatSystem {
     const def = GEARS[gear];
     if (def.kind === 'support') return;
     if (gear === 'throwDagger') {
-      this.handleDagger(c, hand, pressed, released, now);
+      this.handleDagger(c, hand, pressed, released, now, all);
       return;
     }
     if (def.chargeSec > 0) {
-      this.handleCharge(c, hand, gear, pressed, released, now);
+      this.handleCharge(c, hand, gear, pressed, released, now, all);
       return;
     }
     if (!pressed) return;
@@ -173,7 +176,7 @@ export class CombatSystem {
     } else if (def.kind === 'shooter') {
       this.spawnPellets(c, gear, eye, all);
     } else if (def.kind === 'sniper') {
-      this.spawnRound(c, gear, eye, def.damage);
+      this.spawnRound(c, gear, eye, def.damage, all);
     }
   }
 
@@ -181,7 +184,7 @@ export class CombatSystem {
    * A charged gear (the heavy rifle): the press starts a charge when the hand is off cooldown, and the release
    * fires if the gauge pays. Under half a charge the round does half damage.
    */
-  private handleCharge(c: Combatant, hand: Hand, gear: GearId, pressed: boolean, released: boolean, now: number): void {
+  private handleCharge(c: Combatant, hand: Hand, gear: GearId, pressed: boolean, released: boolean, now: number, all: Combatant[]): void {
     const def = GEARS[gear];
     const key = `${c.id}:${hand}`;
     const slot = c.hands[hand];
@@ -194,7 +197,7 @@ export class CombatSystem {
     const k = Math.min(1, (now - start) / def.chargeSec);
     const eye = c.eye;
     this.fired({ shooter: c, gear, from: eye, time: now });
-    this.spawnRound(c, gear, eye, k < 0.5 ? def.damage / 2 : def.damage);
+    this.spawnRound(c, gear, eye, k < 0.5 ? def.damage / 2 : def.damage, all);
   }
 
   /** How far `c`'s `hand` has charged its heavy rifle: 0…1, and 0 when it is not charging. */
@@ -206,14 +209,15 @@ export class CombatSystem {
   }
 
   /** One sniper round: straight, fast, no gravity. */
-  private spawnRound(c: Combatant, gear: GearId, eye: Vec3, damage: number): void {
+  private spawnRound(c: Combatant, gear: GearId, eye: Vec3, damage: number, all: Combatant[]): void {
     const def = GEARS[gear];
+    const aim = this.launchAim(c, gear, eye, all);
     this.projectiles.push({
       id: this.nextId++,
       owner: c,
       gear,
       pos: { ...eye },
-      vel: scale(forward(c.yaw, c.pitch), def.projectileSpeed),
+      vel: scale(forward(aim.yaw, aim.pitch), def.projectileSpeed),
       travelled: 0,
       targetId: null,
       alive: true,
@@ -222,6 +226,40 @@ export class CombatSystem {
       range: def.range,
       ...(def.pierceShield ? { pierce: true } : {}),
     });
+  }
+
+  /**
+   * The crosshair point: along `c`'s view line (from the eye plus its viewOffset, or the eye), the first enemy body,
+   * shield or terrain within AIM_REACH, else the line's far end. The line starts at the eye's depth, so nothing
+   * between the camera and the member counts; the member and teammates are passed through.
+   */
+  aimPoint(c: Combatant, all: Combatant[]): Vec3 {
+    const eye = c.eye;
+    const dir = forward(c.yaw, c.pitch);
+    const cam = c.intent.viewOffset ? add(eye, c.intent.viewOffset) : eye;
+    const start = add(cam, scale(dir, Math.max(0, dot(sub(eye, cam), dir))));
+    const end = add(start, scale(dir, AIM_REACH));
+    const hit = this.firstHit(c, start, end, all);
+    return hit ? lerp(start, end, hit.t) : end;
+  }
+
+  /**
+   * Which way an attack of `gear` leaves `from`. Without a viewOffset (AI): along `c`'s yaw and pitch. With one
+   * (the player): toward the crosshair point, and for a falling projectile the low arc that lands on it.
+   */
+  launchAim(c: Combatant, gear: GearId, from: Vec3, all: Combatant[]): { yaw: number; pitch: number } {
+    if (!c.intent.viewOffset) return { yaw: c.yaw, pitch: c.pitch };
+    const to = this.aimPoint(c, all);
+    const d = sub(to, from);
+    if (len(d) < 1e-3) return { yaw: c.yaw, pitch: c.pitch };
+    const aim = yawPitchOf(d);
+    const def = GEARS[gear];
+    const speed = gear === 'throwDagger' ? def.throwSpeed : def.projectileSpeed;
+    if (def.gravity > 0 && speed > 0) {
+      const p = launchPitch(from, to, speed, def.gravity, false);
+      if (p !== null) aim.pitch = p;
+    }
+    return aim;
   }
 
   /** An attack went off: it ends the shooter's cloak, and others may hear it. */
@@ -246,7 +284,7 @@ export class CombatSystem {
     return now >= c.hands[hand].readyAt && this.daggersReady(c, hand, now) > 0;
   }
 
-  private handleDagger(c: Combatant, hand: Hand, pressed: boolean, released: boolean, now: number): void {
+  private handleDagger(c: Combatant, hand: Hand, pressed: boolean, released: boolean, now: number, all: Combatant[]): void {
     const key = `${c.id}:${hand}`;
     const def = GEARS.throwDagger;
     if (pressed) this.pressAt.set(key, now);
@@ -269,12 +307,13 @@ export class CombatSystem {
     back.push(now + def.returnSec);
     this.returns.set(key, back);
     this.fired({ shooter: c, gear: 'throwDagger', from: eye, time: now });
+    const aim = this.launchAim(c, 'throwDagger', eye, all);
     this.projectiles.push({
       id: this.nextId++,
       owner: c,
       gear: 'throwDagger',
       pos: { ...eye },
-      vel: scale(forward(c.yaw, c.pitch), def.throwSpeed),
+      vel: scale(forward(aim.yaw, aim.pitch), def.throwSpeed),
       travelled: 0,
       targetId: null,
       alive: true,
@@ -335,9 +374,10 @@ export class CombatSystem {
     const def = GEARS[gear];
     const n = c.split;
     const offsets = splitPattern(n, def.spreadDeg * DEG);
-    const targetId = def.homingTurnDegPerSec > 0 ? this.lockTarget(c, eye, def.lockConeDeg, all) : null;
+    const aim = this.launchAim(c, gear, eye, all);
+    const targetId = def.homingTurnDegPerSec > 0 ? this.lockTarget(c, eye, aim, def.lockConeDeg, all) : null;
     for (const [dy, dp] of offsets) {
-      const dir = forward(c.yaw + dy, c.pitch + dp);
+      const dir = forward(aim.yaw + dy, aim.pitch + dp);
       this.projectiles.push({
         id: this.nextId++,
         owner: c,
@@ -356,8 +396,8 @@ export class CombatSystem {
   }
 
   /** The nearest visible enemy within the lock cone of the aim, or null. */
-  private lockTarget(c: Combatant, eye: Vec3, coneDeg: number, all: Combatant[]): string | null {
-    const aim = forward(c.yaw, c.pitch);
+  private lockTarget(c: Combatant, eye: Vec3, at: { yaw: number; pitch: number }, coneDeg: number, all: Combatant[]): string | null {
+    const aim = forward(at.yaw, at.pitch);
     const cosCone = Math.cos(coneDeg * DEG);
     let best: { id: string; d: number } | null = null;
     for (const e of all) {
@@ -443,8 +483,9 @@ export class CombatSystem {
     const halfRays = def.arcDeg >= 60 ? BLADE_HALF_ARC_RAYS : 1;
     const f = c.feet;
     const shoulder = { x: f.x, y: f.y + BLADE_SHOULDER_Y, z: f.z };
-    const aimPoint = add(c.eye, scale(forward(c.yaw, c.pitch), def.range));
-    const centre = yawPitchOf(sub(aimPoint, shoulder));
+    const aimPoint = c.intent.viewOffset ? this.aimPoint(c, all) : add(c.eye, scale(forward(c.yaw, c.pitch), def.range));
+    const toAim = sub(aimPoint, shoulder);
+    const centre = len(toAim) > 1e-3 ? yawPitchOf(toAim) : { yaw: c.yaw, pitch: c.pitch };
     const half = (def.arcDeg / 2) * DEG;
     const order = [0];
     for (let i = 1; i <= halfRays; i++) order.push(i, -i);
