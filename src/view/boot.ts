@@ -192,7 +192,10 @@ export async function startMatch(canvas: HTMLCanvasElement, opts: MatchOptions):
   engine.runRenderLoop(() => {
     if (input && !paused) {
       input.scopeAvailable = !player.isOut && twoHandedActive(player.hands, player.body, sim.time) !== null;
-      sim.setPlayerIntent(input.toIntent(clock()));
+      const intent = input.toIntent(clock());
+      // Attacks aim at what the crosshair is on: the sim needs where the crosshair's line starts.
+      intent.viewOffset = camera.viewOffset(player, intent.yaw, intent.pitch, input.scoped);
+      sim.setPlayerIntent(intent);
       issueCommand();
     }
     if (!paused) sim.stepper.advance(engine.getDeltaTime() / 1000);

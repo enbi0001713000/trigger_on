@@ -9,7 +9,7 @@ import { createRng } from '../../src/core/rng';
 import { Combatant, type MemberDef } from '../../src/sim/combatant';
 import { FixedStepper } from '../../src/sim/stepper';
 import { DEFAULT_RULES } from '../../src/data/rules';
-import { emptyIntent, type Hand, type Intent, type Vec3 } from '../../src/core/types';
+import { emptyIntent, forward, right, type Hand, type Intent, type Vec3 } from '../../src/core/types';
 import { CombatSystem, type ShotEvent } from '../../src/sim/combat';
 import { SupportSystem } from '../../src/sim/support';
 import { GearInput } from '../../src/sim/gearInput';
@@ -143,6 +143,8 @@ export interface Duel {
   shots: ShotEvent[];
   /** Points A's intent at `target`'s feet + height, from A's eye. */
   aimAt(target: Combatant, height: number): void;
+  /** Puts A's crosshair on `point` as the open-ground shoulder camera would: yaw, pitch and viewOffset. */
+  crosshairAt(point: Vec3): void;
   faceEachOther(): void;
   /** A presses `hand` for exactly one tick. */
   press(hand: Hand): void;
@@ -246,6 +248,21 @@ export async function duel(opts: {
       const { yaw, pitch } = yawPitchTo(A.eye, { x: f.x, y: f.y + height, z: f.z });
       A.intent.yaw = yaw;
       A.intent.pitch = pitch;
+    },
+    crosshairAt(point) {
+      const f = A.feet;
+      let { yaw, pitch } = yawPitchTo(A.eye, point);
+      let cam = A.eye;
+      for (let i = 0; i < 6; i++) {
+        const d = forward(yaw, pitch);
+        const r = right(yaw);
+        cam = { x: f.x + r.x * 0.6 - d.x * 3.2, y: f.y + 1.9 - d.y * 3.2, z: f.z + r.z * 0.6 - d.z * 3.2 };
+        ({ yaw, pitch } = yawPitchTo(cam, point));
+      }
+      const eye = A.eye;
+      A.intent.yaw = yaw;
+      A.intent.pitch = pitch;
+      A.intent.viewOffset = { x: cam.x - eye.x, y: cam.y - eye.y, z: cam.z - eye.z };
     },
     faceEachOther() {
       A.intent.yaw = yawPitchTo(A.feet, B.feet).yaw;

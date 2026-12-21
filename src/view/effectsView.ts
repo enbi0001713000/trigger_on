@@ -17,6 +17,7 @@ import type { Combatant } from '../sim/combatant';
 import type { Blast, Flash } from '../sim/combat';
 import type { MatchSim } from '../sim/match';
 import { PAD_RADIUS } from '../sim/support';
+import { FIXED_DT } from '../sim/stepper';
 import { TEAM_COLORS } from './palette';
 
 /** Seconds a sniper line or blade arc stays drawn. */
@@ -73,6 +74,9 @@ interface ShotFx {
   /** Unit flight direction last drawn. */
   dir: Vector3;
 }
+
+/** The arc guide's drawn line keeps one point in this many of the sim-step path. */
+const AIM_LINE_EVERY = 3;
 
 /** Projectiles, sniper lines, blade arcs, shields and jump pads, mirrored from the sim each frame. */
 export class EffectsView {
@@ -178,8 +182,9 @@ export class EffectsView {
   }
 
   /**
-   * The arc shot's flight path from `c`'s eye as a thin line, and a ring where it meets the world. Drawn only while
-   * `c` can fire an arc shot from either hand; pass null to hide it.
+   * The arc shot's flight path from `c`'s eye as a thin line, and a ring where it meets the world: the same arc the
+   * sim will launch (for the player, toward the crosshair). Drawn only while `c` can fire an arc shot from either
+   * hand; pass null to hide it.
    */
   updateAim(c: Combatant | null): void {
     const now = this.sim.time;
@@ -191,7 +196,9 @@ export class EffectsView {
       return;
     }
     const def = GEARS.arcShot;
-    const pts = ballisticPoints(c.eye, forward(c.yaw, c.pitch), def.projectileSpeed, def.gravity, def.range);
+    // The arc the shot will fly (toward the crosshair for the player), stepped as the sim steps it.
+    const aim = this.sim.combat.launchAim(c, 'arcShot', c.eye, this.sim.combatants);
+    const pts = ballisticPoints(c.eye, forward(aim.yaw, aim.pitch), def.projectileSpeed, def.gravity, def.range, FIXED_DT);
     const path: Vec3[] = [pts[0]];
     this.landing = null;
     for (let i = 1; i < pts.length; i++) {
@@ -201,7 +208,8 @@ export class EffectsView {
         this.landing = hit.point;
         break;
       }
-      path.push(pts[i]);
+      // Every third point is enough for the drawn line; the raycasts above use them all.
+      if (i % AIM_LINE_EVERY === 0 || i === pts.length - 1) path.push(pts[i]);
     }
     this.aimLine?.dispose();
     this.aimLine = CreateTube('arc-aim', { path: path.map(toV), radius: 0.025, tessellation: 4 }, this.scene);

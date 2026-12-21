@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { EffectsView } from '../../src/view/effectsView';
 import { makeMatch, makeTraining } from '../sim/helpers';
+import { ShoulderCamera } from '../../src/view/camera';
 
 describe('EffectsView', () => {
   test('draws projectiles, flashes, shields and pads, and drops them when they end', async () => {
@@ -43,6 +44,21 @@ describe('sniper tracer', () => {
 });
 
 describe('arc aim line', () => {
+  test('with a view offset the guide lands where the crosshair points', async () => {
+    const sim = await makeTraining({ right: ['arcShot', 'straightShot'], left: ['shield'] });
+    const fx = new EffectsView(sim.world.scene, sim);
+    const cam = new ShoulderCamera(sim.world.scene, sim.world);
+    const me = sim.player()!;
+    me.yaw = Math.PI / 2;
+    me.pitch = -0.12; // a little down: the crosshair is on the ground some 16 m ahead
+    me.intent.viewOffset = cam.viewOffset(me, me.yaw, me.pitch, false);
+    fx.updateAim(me);
+    const point = sim.combat.aimPoint(me, sim.combatants);
+    expect(point.y).toBeLessThan(0.5);
+    const land = fx.aimLanding()!;
+    expect(Math.hypot(land.x - point.x, land.z - point.z)).toBeLessThan(1);
+  });
+
   test('shows only while the player holds a usable arc shot, and lands where the path meets the world', async () => {
     const sim = await makeTraining({ right: ['arcShot', 'straightShot'], left: ['shield'] });
     const fx = new EffectsView(sim.world.scene, sim);
